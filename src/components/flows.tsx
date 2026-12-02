@@ -1329,7 +1329,7 @@ export function Exam({
     [result, setResult] = useState<Item | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [seconds, setSeconds] = useState(1200);
+    [seconds, setSeconds] = useState(1800);
   const submitting = useRef(false);
   async function submit() {
     if (!attempt || submitting.current) return;
@@ -1370,6 +1370,15 @@ export function Exam({
         {t("official")}
         <ArrowUpRight size={18} />
       </a>
+      <a
+        className="text-link"
+        href="https://my.sa.gov.ge/"
+        target="_blank"
+        rel="noreferrer"
+      >
+        {t("officialTests")}
+        <ArrowUpRight size={18} />
+      </a>
       {!user ? (
         <Link className="button" href={"/" + locale + "/account"}>
           {t("login")}
@@ -1385,7 +1394,7 @@ export function Exam({
             try {
               setAttempt(await api("exam/start", { locale }));
               setAnswers({});
-              setSeconds(1200);
+              setSeconds(1800);
             } catch (e) {
               setError(t((e as Error).message));
             } finally {
@@ -1438,6 +1447,11 @@ export function Exam({
           <h2>
             {result.score} / {result.total}
           </h2>
+          <p className={result.passed ? "success" : "error"}>
+            <b>{t(result.passed ? "examPassed" : "examFailed")}</b>
+            {" · "}
+            {t("examNeed")}: {result.need} / {result.total}
+          </p>
           {result.answers.map((q: Item) => (
             <article className="question-card" key={q.id}>
               <span className={q.selected === q.correct ? "success" : "error"}>

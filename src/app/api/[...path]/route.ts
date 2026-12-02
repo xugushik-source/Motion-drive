@@ -1330,14 +1330,14 @@ export async function POST(
               (await records("settings")).find(
                 (s) =>
                   s.status === "published" && s.key === "exam_question_count",
-              )?.value || 20,
+              )?.value || 30,
             ),
           );
         if (!qs.length) return fail("noQuestions");
         const minutes = Number(
           (await records("settings")).find(
             (s) => s.status === "published" && s.key === "exam_minutes",
-          )?.value || 20,
+          )?.value || 30,
         );
         const id = randomUUID(),
           deadline = Date.now() + minutes * 60000;
@@ -1382,7 +1382,15 @@ export async function POST(
             "INSERT INTO results(id,user_id,answers,score,total) VALUES(?,?,?,?,?)",
           )
           .run(a.id, user.id, JSON.stringify(answers), score, qs.length);
-        return json({ score, total: qs.length, answers });
+        // category B and B1: 25 correct answers out of 30 (a shorter practice set keeps the same share)
+        const need = Math.ceil((qs.length * 25) / 30);
+        return json({
+          score,
+          total: qs.length,
+          need,
+          passed: score >= need,
+          answers,
+        });
       }
     }
     // Money entries and debts: all staff. Reports and statistics: administrators.
