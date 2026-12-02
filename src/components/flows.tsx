@@ -24,6 +24,7 @@ import AvailabilityPicker from "./AvailabilityPicker";
 import Packages, { sortPackages } from "./Packages";
 import { ApplyForm } from "./Programs";
 import PayPanel from "./PayPanel";
+import PracticeTests from "./PracticeTests";
 import { autoPlan, type DayPart } from "../lib/schedule";
 import { kitFromQuery, priceKit, type Kit } from "../lib/kit";
 import { pick } from "../lib/pick";
@@ -1319,7 +1320,30 @@ export function Booking({
     </div>
   );
 }
-export function Exam({
+/** The practice tests: with a question bank loaded the new test screen, otherwise the old trial module. */
+export function Exam(props: { user: Item | null | undefined } & Common) {
+  const [bank, setBank] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!props.user) {
+      setBank(false);
+      return;
+    }
+    api("exam/info", {})
+      .then((i) => setBank(!!i.total))
+      .catch(() => setBank(false));
+  }, [props.user?.id]);
+  if (bank === null) return null;
+  if (bank)
+    return (
+      <PracticeTests
+        locale={props.locale}
+        user={props.user}
+        loginHref={"/" + props.locale + "/account"}
+      />
+    );
+  return <OldExam {...props} />;
+}
+function OldExam({
   locale,
   t,
   user,

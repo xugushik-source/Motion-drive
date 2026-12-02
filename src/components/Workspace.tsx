@@ -39,6 +39,8 @@ import Today from "./Today";
 import Guide from "./Guide";
 import Chessboard from "./Chessboard";
 import TheoryGroups from "./TheoryGroups";
+import { MyStats } from "./PracticeTests";
+import { BankAdmin, TestsOverview } from "./TestsStaff";
 import { AddStudent, SetPersonalId } from "./OfficeStudent";
 import { ExpensesTab, MoneyOverview } from "./Money";
 type Props = {
@@ -85,6 +87,7 @@ const SECTIONS: [string, string[]][] = [
       "applications",
       "students",
       "groups",
+      "tests",
       "schedule",
       "lessons",
     ],
@@ -108,7 +111,15 @@ const SECTIONS: [string, string[]][] = [
   ],
   [
     "Обращения и обучение",
-    ["messages", "knowledge", "questions", "results", "imports", "progress"],
+    [
+      "messages",
+      "knowledge",
+      "questions",
+      "bank",
+      "results",
+      "imports",
+      "progress",
+    ],
   ],
   ["Система", ["usage", "settings", "audit", "security"]],
 ];
@@ -148,7 +159,7 @@ export default function Workspace({ user, locale, t, page, onLogout }: Props) {
   const canEdit = (kind: string) =>
     admin || (operator && STAFF_KINDS.includes(kind));
   const tabs = [
-    ...(staff ? ["today", "chess", "groups"] : []),
+    ...(staff ? ["today", "chess", "groups", "tests"] : []),
     ...(staff || instructor ? ["guide"] : []),
     ...(admin
       ? [
@@ -159,6 +170,7 @@ export default function Workspace({ user, locale, t, page, onLogout }: Props) {
           "payroll",
           "roles",
           "staff",
+          "bank",
           ...modules.slice(3),
         ]
       : operator
@@ -180,7 +192,14 @@ export default function Workspace({ user, locale, t, page, onLogout }: Props) {
             "faq",
           ]
         : instructor
-          ? ["bookings", "students", "schedule", "lessons", "salary"]
+          ? [
+              "bookings",
+              "students",
+              "schedule",
+              "lessons",
+              "salary",
+              ...(user.role === "lecturer" ? ["tests"] : []),
+            ]
           : [
               "bookings",
               "mypay",
@@ -1116,35 +1135,24 @@ export default function Workspace({ user, locale, t, page, onLogout }: Props) {
             )}
           </div>
         )}
-        {tab === "results" && (
+        {tab === "results" && !staff && !instructor && (
+          <MyStats lang={locale} />
+        )}
+        {tab === "results" && admin && (
           <>
             {data.results.length ? (
               data.results.map((r: Item) => (
-                <details className="booking-record" key={r.id}>
-                  <summary>
-                    {r.score} / {r.total} · {fmt(r.created + "Z")}
-                  </summary>
-                  {JSON.parse(r.answers).map((q: Item) => (
-                    <div className="result-review" key={q.id}>
-                      <h3>{q.question}</h3>
-                      <p
-                        className={
-                          q.selected === q.correct ? "success" : "error"
-                        }
-                      >
-                        {t(q.selected === q.correct ? "correct" : "wrong")}
-                      </p>
-                      <p>{q.options[q.correct]}</p>
-                      <p>{q.explanation}</p>
-                    </div>
-                  ))}
-                </details>
+                <article className="booking-record" key={r.id}>
+                  {r.score} / {r.total} · {fmt(r.created + "Z")}
+                </article>
               ))
             ) : (
               <Empty t={t} />
             )}
           </>
         )}
+        {tab === "tests" && (staff || instructor) && <TestsOverview />}
+        {tab === "bank" && admin && <BankAdmin />}
         {tab === "messages" && (
           <>
             {data.messages.length ? (

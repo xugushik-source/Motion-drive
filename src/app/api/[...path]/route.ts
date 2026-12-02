@@ -61,6 +61,14 @@ import {
 } from "../../../lib/auth";
 import { normalizePhone } from "../../../lib/phone";
 import { priceKit } from "../../../lib/kit";
+import {
+  EXAM_MINUTES,
+  passMark,
+  pickQuestions,
+  statsFrom,
+  type BankQ,
+  type ResultRow,
+} from "../../../lib/testbank";
 import { loginFromName, loginPattern } from "../../../lib/translit";
 import { ACCOUNTS, ageDebt, change, type Account } from "../../../lib/books";
 import {
@@ -187,6 +195,64 @@ async function ensureLegacyGroups() {
       .prepare("UPDATE theory_enrollments SET group_id=? WHERE id=?")
       .run(g.id, e.id);
   }
+}
+/** The question bank of the practice tests: languages that students may see, the questions, who may see whose results. */
+async function bankLangs(): Promise<string[]> {
+  const cfg = (await records("bankcfg")).find((r) => r.id === "bankcfg:main");
+  return Array.isArray(cfg?.langs) ? cfg!.langs.map(String) : [];
+}
+async function loadBank(): Promise<BankQ[]> {
+  return (await records("bank"))
+    .filter((r) => r.status !== "draft" && r.tr)
+    .map((r) => ({
+      id: String(r.id).replace(/^bank:/, ""),
+      topic: String(r.topic || ""),
+      correct: Number(r.correct),
+      images: Array.isArray(r.images) ? r.images.map(String) : [],
+      tr: r.tr,
+    }));
+}
+/** A lecturer sees the test results of students enrolled with him or booked on his lessons. */
+async function lecturerStudentIds(lecturerId: string): Promise<string[]> {
+  const rows = await all(
+    "SELECT user_id FROM theory_enrollments WHERE lecturer_id=? AND voided=0 UNION SELECT user_id FROM bookings WHERE instructor_id=?",
+    lecturerId,
+    lecturerId,
+  );
+  return rows.map((r) => String(r.user_id));
+}
+async function canSeeTests(user: Row, studentId: string) {
+  if (user.id === studentId) return true;
+  if (isStaff(user.role)) return true;
+  if (user.role === "lecturer")
+    return (await lecturerStudentIds(String(user.id))).includes(studentId);
+  return false;
+}
+async function resultRows(userId: string): Promise<ResultRow[]> {
+  const rows = await all(
+    "SELECT created,mode,score,total,answers FROM results WHERE user_id=? ORDER BY created",
+    userId,
+  );
+  return rows.map((r) => {
+    let answers: ResultRow["answers"] = [];
+    try {
+      answers = (JSON.parse(String(r.answers)) as Row[]).map((a) => ({
+        id: String(a.id),
+        topic: String(a.topic || "—"),
+        selected: Number(a.selected),
+        correct: Number(a.correct),
+      }));
+    } catch {
+      /* an old or broken row still counts as an attempt */
+    }
+    return {
+      created: String(r.created),
+      mode: String(r.mode || "exam"),
+      score: Number(r.score),
+      total: Number(r.total),
+      answers,
+    };
+  });
 }
 async function approved(kind: string) {
   return (await records(kind)).filter(
@@ -326,6 +392,21 @@ export async function GET(
       );
     }
     if (!user) return fail("loginRequired", 401);
+    if (p[0] === "exam" && p[1] === "image" && p[2]) {
+      const row = await one(
+        "SELECT data FROM records WHERE id=? AND kind='bankimg'",
+        "bankimg:" + p[2],
+      );
+      if (!row) return fail("notFound", 404);
+      const im = JSON.parse(String(row.data));
+      return new NextResponse(Buffer.from(String(im.b64), "base64"), {
+        headers: {
+          "Content-Type": String(im.mime || "image/jpeg"),
+          "Cache-Control": "private, max-age=86400",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
     if (p[0] === "dashboard") {
       const admin = user.role === "admin",
         staff = isStaff(user.role),
@@ -1319,6 +1400,203 @@ export async function POST(
         return json({ id: ids[0], ids, leftover });
       });
     if (p[0] === "exam") {
+      if (p[1] === "info") {
+        const langs = await bankLangs();
+        const bank = await loadBank();
+        const counts = new Map<string, number>();
+        for (const q of bank)
+          if (langs.some((l) => q.tr[l]))
+            counts.set(q.topic, (counts.get(q.topic) || 0) + 1);
+        return json({
+          langs,
+          total: [...counts.values()].reduce((a, b) => a + b, 0),
+          topics: [...counts.entries()].map(([topic, count]) => ({
+            topic,
+            count,
+          })),
+        });
+      }
+      if (p[1] === "stats") {
+        const v = z
+          .object({ user_id: z.string().max(80).optional() })
+          .parse(body);
+        const sid = v.user_id || String(user.id);
+        if (!(await canSeeTests(user, sid))) return fail("forbidden", 403);
+        const st = await one(
+          "SELECT id,name FROM users WHERE id=? AND role='student'",
+          sid,
+        );
+        if (!st) return fail("notFound", 404);
+        const note = (await records("examnote")).find(
+          (r) => r.id === "examnote:" + sid,
+        );
+        return json({
+          student: { id: st.id, name: st.name },
+          stats: statsFrom(await resultRows(sid)),
+          note: note ? { text: note.text, by: note.by, at: note.at } : null,
+        });
+      }
+      if (p[1] === "overview") {
+        if (!isStaff(user.role) && user.role !== "lecturer")
+          return fail("forbidden", 403);
+        const ids =
+          user.role === "lecturer"
+            ? await lecturerStudentIds(String(user.id))
+            : (await all("SELECT DISTINCT user_id FROM results")).map((r) =>
+                String(r.user_id),
+              );
+        if (!ids.length) return json({ students: [] });
+        const names = await all(
+          `SELECT id,name FROM users WHERE role='student' AND id IN (${ids.map(() => "?").join(",")})`,
+          ...ids,
+        );
+        const students = [];
+        for (const n of names) {
+          const st = statsFrom(await resultRows(String(n.id)));
+          const lastExam = st.lastExams[st.lastExams.length - 1];
+          students.push({
+            id: n.id,
+            name: n.name,
+            attempts: st.attempts,
+            pct: st.pct,
+            lastExam: lastExam || null,
+            weak: st.weak.slice(0, 3).map((t) => t.topic),
+            strong: st.strong.slice(0, 3).map((t) => t.topic),
+            ready: st.ready,
+          });
+        }
+        students.sort((a, b) =>
+          String(a.name).localeCompare(String(b.name), "ru"),
+        );
+        return json({ students });
+      }
+      if (p[1] === "note") {
+        const v = z
+          .object({
+            user_id: z.string().max(80),
+            text: z.string().trim().max(1000),
+          })
+          .parse(body);
+        if (user.id === v.user_id || !(await canSeeTests(user, v.user_id)))
+          return fail("forbidden", 403);
+        await saveRecord(
+          "examnote",
+          "examnote:" + v.user_id,
+          { text: v.text, by: user.name, at: new Date().toISOString() },
+          String(user.id),
+        );
+        return json({ ok: true });
+      }
+      if (p[1] === "start") {
+        const langs = await bankLangs();
+        const bank = langs.length ? await loadBank() : [];
+        if (bank.length) {
+          const v = z
+            .object({
+              mode: z.enum(["exam", "topic", "mistakes"]).default("exam"),
+              topic: z.string().max(200).optional(),
+              count: z.number().int().min(1).max(100).optional(),
+            })
+            .parse(body);
+          const wrongIds =
+            v.mode === "mistakes"
+              ? statsFrom(await resultRows(String(user.id))).wrongIds
+              : [];
+          const qs = pickQuestions(bank, langs, { ...v, wrongIds });
+          if (!qs.length) return fail("noQuestions");
+          const id = randomUUID();
+          const minutes = v.mode === "exam" ? EXAM_MINUTES : 180;
+          const deadline = Date.now() + minutes * 60000;
+          await db
+            .prepare(
+              "INSERT INTO attempts(id,user_id,questions,deadline,mode) VALUES(?,?,?,?,?)",
+            )
+            .run(
+              id,
+              user.id,
+              JSON.stringify({ v: 2, questions: qs }),
+              deadline,
+              v.mode,
+            );
+          return json({
+            id,
+            mode: v.mode,
+            deadline,
+            minutes,
+            langs,
+            need: v.mode === "exam" ? passMark(qs.length) : null,
+            questions: qs.map(({ correct, ...q }) => q),
+          });
+        }
+      }
+      if (p[1] === "submit") {
+        const v2 = z
+          .object({
+            id: z.string(),
+            answers: z.record(z.string(), z.number().int().min(-1).max(5)),
+          })
+          .parse(body);
+        const a2 = await one(
+          "SELECT * FROM attempts WHERE id=? AND user_id=?",
+          v2.id,
+          user.id,
+        );
+        if (a2 && !a2.finished) {
+          let parsed: any = null;
+          try {
+            parsed = JSON.parse(String(a2.questions));
+          } catch {
+            /* the old format below */
+          }
+          if (parsed && !Array.isArray(parsed) && parsed.v === 2) {
+            const qs = parsed.questions as Row[];
+            const late = Date.now() > Number(a2.deadline) + 5000;
+            const answers = qs.map((q) => ({
+              id: q.id,
+              topic: q.topic,
+              images: q.images,
+              tr: q.tr,
+              correct: Number(q.correct),
+              selected: late ? -1 : (v2.answers[String(q.id)] ?? -1),
+            }));
+            const score = answers.filter(
+              (q) => q.selected === q.correct,
+            ).length;
+            const mode = String(a2.mode || "exam");
+            await db
+              .prepare("UPDATE attempts SET finished=1 WHERE id=?")
+              .run(a2.id);
+            await db
+              .prepare(
+                "INSERT INTO results(id,user_id,answers,score,total,mode) VALUES(?,?,?,?,?,?)",
+              )
+              .run(
+                a2.id,
+                user.id,
+                JSON.stringify(
+                  answers.map(({ id, topic, selected, correct }) => ({
+                    id,
+                    topic,
+                    selected,
+                    correct,
+                  })),
+                ),
+                score,
+                qs.length,
+                mode,
+              );
+            const need = mode === "exam" ? passMark(qs.length) : null;
+            return json({
+              score,
+              total: qs.length,
+              mode,
+              need,
+              passed: need === null ? null : score >= need,
+              answers,
+            });
+          }
+        }
+      }
       if (p[1] === "start") {
         const locale = localeSchema.parse(body.locale);
         const qs = (await approved("questions"))
@@ -1760,6 +2038,94 @@ export async function POST(
     )
       return fail("forbidden", 403);
     if (p[0] === "admin") {
+      // The question bank of the practice tests is loaded in batches by an owner; students see it only
+      // in the languages the owner has switched on.
+      if (p[1] === "bank-import") {
+        const v = z
+          .object({
+            items: z
+              .array(
+                z.object({
+                  id: z.string().regex(/^\d{1,6}$/),
+                  topic: z.string().trim().min(2).max(200),
+                  correct: z.number().int().min(1).max(6),
+                  images: z
+                    .array(
+                      z.object({
+                        name: z.string().regex(/^[\w.-]{1,60}$/),
+                        b64: z.string().max(400000),
+                      }),
+                    )
+                    .max(4)
+                    .default([]),
+                  tr: z.record(
+                    z.string().max(5),
+                    z.object({
+                      q: z.string().trim().min(2).max(2000),
+                      o: z
+                        .array(z.string().trim().min(1).max(1000))
+                        .min(2)
+                        .max(6),
+                    }),
+                  ),
+                }),
+              )
+              .min(1)
+              .max(80),
+          })
+          .parse(body);
+        for (const it of v.items) {
+          if (Object.values(it.tr).some((t) => it.correct > t.o.length))
+            return fail("invalid");
+        }
+        const upsert =
+          "INSERT INTO records(id,kind,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=CURRENT_TIMESTAMP";
+        await transaction(async () => {
+          for (const it of v.items) {
+            await db.prepare(upsert).run(
+              "bank:" + it.id,
+              "bank",
+              JSON.stringify({
+                topic: it.topic,
+                correct: it.correct,
+                images: it.images.map((i) => i.name),
+                tr: it.tr,
+                status: "published",
+              }),
+            );
+            for (const im of it.images)
+              await db
+                .prepare(upsert)
+                .run(
+                  "bankimg:" + im.name,
+                  "bankimg",
+                  JSON.stringify({ mime: "image/jpeg", b64: im.b64 }),
+                );
+          }
+          await db
+            .prepare(
+              "INSERT INTO audit(actor,action,after_value) VALUES(?,?,?)",
+            )
+            .run(
+              user.id,
+              "bank:import",
+              JSON.stringify({ count: v.items.length, first: v.items[0]!.id }),
+            );
+        });
+        return json({ count: v.items.length });
+      }
+      if (p[1] === "bank-langs") {
+        const v = z
+          .object({ langs: z.array(z.enum(["ru", "hy", "ka", "en"])).max(4) })
+          .parse(body);
+        await saveRecord(
+          "bankcfg",
+          "bankcfg:main",
+          { langs: v.langs },
+          String(user.id),
+        );
+        return json({ langs: v.langs });
+      }
       if (p[1] === "reset-password") {
         const v = z.object({ id: z.string().max(80) }).parse(body);
         const target = await one("SELECT * FROM users WHERE id=?", v.id);

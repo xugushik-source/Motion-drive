@@ -1035,3 +1035,126 @@ test("instructions exist for owners, administrators and teachers and name real s
   assert.equal(ru.guide, "Инструкция");
   assert.equal(ru.salary, "Моя зарплата");
 });
+
+test("practice tests: shuffled answers keep the right answer in every language, pass mark 25 of 30", async () => {
+  const tb = await import("../src/lib/testbank.ts");
+  const q: import("../src/lib/testbank.ts").BankQ = {
+    id: "7",
+    topic: "Знаки",
+    correct: 2,
+    images: [],
+    tr: {
+      ru: { q: "Вопрос", o: ["а", "б", "в"] },
+      hy: { q: "Հարց", o: ["ա", "բ", "գ"] },
+      ka: { q: "კითხვა", o: ["ა", "ბ", "გ"] },
+    },
+  };
+  for (let i = 0; i < 50; i++) {
+    const a = tb.toAttempt(q, ["ru", "hy", "ka"])!;
+    assert.equal(a.tr.ru!.o[a.correct], "б", "ru right answer");
+    assert.equal(a.tr.hy!.o[a.correct], "բ", "hy right answer");
+    assert.equal(a.tr.ka!.o[a.correct], "ბ", "ka right answer");
+  }
+  // a language that is not live is not offered; a translation with a different number of answers is dropped
+  assert.deepEqual(Object.keys(tb.toAttempt(q, ["ru"])!.tr), ["ru"]);
+  assert.equal(tb.toAttempt(q, ["en"]), null);
+  const broken = { ...q, tr: { ...q.tr, hy: { q: "Հարց", o: ["ա", "բ"] } } };
+  assert.deepEqual(Object.keys(tb.toAttempt(broken, ["ru", "hy"])!.tr), ["ru"]);
+  assert.equal(tb.passMark(30), 25);
+  assert.equal(tb.passMark(6), 5);
+  // the exam takes 30 random questions, a topic set only that topic, mistakes only the wrong ones
+  const bank = Array.from({ length: 80 }, (_, i) => ({
+    ...q,
+    id: String(i),
+    topic: i < 40 ? "Знаки" : "Первая помощь",
+  }));
+  assert.equal(tb.pickQuestions(bank, ["ru"], { mode: "exam" }).length, 30);
+  const topic = tb.pickQuestions(bank, ["ru"], {
+    mode: "topic",
+    topic: "Первая помощь",
+    count: 10,
+  });
+  assert.equal(topic.length, 10);
+  assert.ok(topic.every((x) => x.topic === "Первая помощь"));
+  const wrong = tb.pickQuestions(bank, ["ru"], {
+    mode: "mistakes",
+    wrongIds: ["3", "4", "99"],
+  });
+  assert.deepEqual(wrong.map((x) => x.id).sort(), ["3", "4"]);
+});
+
+test("practice tests: statistics show weak and strong topics and what to repeat", async () => {
+  const tb = await import("../src/lib/testbank.ts");
+  const ans = (id: string, topic: string, ok: boolean) => ({
+    id,
+    topic,
+    selected: ok ? 0 : 1,
+    correct: 0,
+  });
+  const rows = [
+    {
+      created: "2026-12-01T10:00:00",
+      mode: "topic",
+      score: 6,
+      total: 10,
+      answers: [
+        ...Array.from({ length: 6 }, (_, i) =>
+          ans("m" + i, "Первая помощь", i < 2),
+        ),
+        ...Array.from({ length: 4 }, (_, i) => ans("s" + i, "Знаки", true)),
+      ],
+    },
+    {
+      created: "2026-12-02T10:00:00",
+      mode: "topic",
+      score: 6,
+      total: 6,
+      answers: Array.from({ length: 6 }, (_, i) =>
+        ans("s" + (i + 4), "Знаки", true),
+      ),
+    },
+  ];
+  const s = tb.statsFrom(rows);
+  assert.equal(s.attempts, 2);
+  assert.equal(s.byMode.topic, 2);
+  const med = s.topics.find((t) => t.topic === "Первая помощь")!;
+  assert.equal(med.answered, 6);
+  assert.equal(med.correct, 2);
+  assert.equal(med.level, "weak");
+  assert.equal(s.topics.find((t) => t.topic === "Знаки")!.level, "strong");
+  assert.deepEqual(
+    s.weak.map((t) => t.topic),
+    ["Первая помощь"],
+  );
+  assert.deepEqual(
+    s.strong.map((t) => t.topic),
+    ["Знаки"],
+  );
+  assert.equal(s.missed.length, 4);
+  assert.equal(s.wrongIds.length, 4);
+  assert.equal(s.ready, false);
+  // three exams passed in a row: ready
+  const exam = (d: string, score: number) => ({
+    created: d,
+    mode: "exam",
+    score,
+    total: 30,
+    answers: [],
+  });
+  assert.equal(
+    tb.statsFrom([
+      exam("2026-12-03", 26),
+      exam("2026-12-04", 28),
+      exam("2026-12-05", 25),
+    ]).ready,
+    true,
+  );
+  assert.equal(
+    tb.statsFrom([
+      exam("2026-12-03", 26),
+      exam("2026-12-04", 24),
+      exam("2026-12-05", 25),
+    ]).ready,
+    false,
+  );
+});

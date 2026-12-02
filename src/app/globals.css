@@ -3037,3 +3037,26 @@ html[data-intro="seen"] .intro-curtain { display: none; }
 
 .cb-group { background: #e3f1ee; }
 .chess-cell.cb-group b { color: #1f5f55; }
+
+/* practice tests */
+.mode-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin: 16px 0; }
+.mode-card { display: flex; flex-direction: column; gap: 10px; }
+.lang-pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.lang-pills .chip { cursor: pointer; border: 1px solid #d9d4cc; background: #fff; border-radius: 999px; padding: 6px 14px; font: inherit; }
+.lang-pills .chip.active { background: #2b2b2b; color: #fff; border-color: #2b2b2b; }
+.exam-img { display: block; max-width: 100%; height: auto; margin: 8px 0; border-radius: 8px; }
+.exam-history { display: flex; flex-wrap: wrap; gap: 8px; }
+.exam-history .chip { padding: 4px 10px; border-radius: 999px; background: #eef; font-weight: 600; }
+.exam-history .chip.success { background: #e3f1e6; color: #1e6b32; }
+.exam-history .chip.error { background: #fbe4e1; color: #a1281c; }
+.topic-bars { list-style: none; padding: 0; margin: 8px 0 16px; display: grid; gap: 10px; }
+.topic-bars li { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+.topic-bars li i { grid-column: 1 / -1; display: block; height: 8px; border-radius: 4px; background: #c9c4bb; }
+.topic-bars li.lv-weak i { background: #e0553f; }
+.topic-bars li.lv-strong i { background: #3b9b5a; }
+.topic-bars li.lv-mid i { background: #e3a93a; }
+.topic-bars li b { font-variant-numeric: tabular-nums; }
+.teacher-note { background: #fff7e0; border-radius: 8px; padding: 10px 14px; }
+.student-test header { display: flex; gap: 12px; align-items: baseline; }
+.my-stats > summary { cursor: pointer; font-weight: 600; margin: 12px 0; }
+.question-card > span.success, .question-card > span.error { display: inline-block; margin-bottom: 10px; position: static; }
