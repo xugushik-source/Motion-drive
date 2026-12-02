@@ -99,6 +99,8 @@ function localDb() {
       ["charges", "kind", "TEXT NOT NULL DEFAULT 'other'"],
       ["charges", "booking_id", "TEXT"],
       ["theory_enrollments", "group_id", "TEXT"],
+      ["attempts", "mode", "TEXT NOT NULL DEFAULT 'exam'"],
+      ["results", "mode", "TEXT NOT NULL DEFAULT 'exam'"],
     ] as const) {
       const have = sqlite.prepare(`PRAGMA table_info(${table})`).all() as {
         name: string;

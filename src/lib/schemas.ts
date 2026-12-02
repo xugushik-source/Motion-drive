@@ -118,6 +118,12 @@ export const questionSchema = z
     correct: z.number().int().min(0).max(5),
     explanation: z.string().min(1).max(3000),
     topic: z.string().max(100),
+    // an optional picture (a sign, a road situation): an https link or a file of this site
+    image: z
+      .string()
+      .max(500)
+      .regex(/^(https:\/\/|\/api\/files\/)/)
+      .optional(),
     locale: localeSchema,
     source: z.url(),
     verified: z.literal(true),
