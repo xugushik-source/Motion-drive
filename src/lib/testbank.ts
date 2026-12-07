@@ -72,15 +72,24 @@ export function toAttempt(
   };
 }
 
-export type Mode = "exam" | "topic" | "mistakes";
+export type Mode = "exam" | "topic" | "mistakes" | "homework";
 export function pickQuestions(
   bank: BankQ[],
   langs: string[],
-  opts: { mode: Mode; topic?: string; count?: number; wrongIds?: string[] },
+  opts: {
+    mode: Mode;
+    topic?: string;
+    /** homework: any of these themes (empty: the whole bank) */
+    topics?: string[];
+    count?: number;
+    wrongIds?: string[];
+  },
   rnd: () => number = Math.random,
 ): AttemptQ[] {
   let pool = bank.filter((q) => Object.keys(liveTr(q, langs)).length > 0);
   if (opts.mode === "topic") pool = pool.filter((q) => q.topic === opts.topic);
+  if (opts.mode === "homework" && opts.topics?.length)
+    pool = pool.filter((q) => opts.topics!.includes(q.topic));
   if (opts.mode === "mistakes") {
     const wrong = new Set(opts.wrongIds || []);
     pool = pool.filter((q) => wrong.has(q.id));
@@ -116,7 +125,12 @@ export const STRONG_FROM = 85;
 /** What a student knows and where the mistakes are: the numbers behind the lecturer's screen. */
 export function statsFrom(rows: ResultRow[]) {
   const sorted = [...rows].sort((a, b) => a.created.localeCompare(b.created));
-  const byMode: Record<string, number> = { exam: 0, topic: 0, mistakes: 0 };
+  const byMode: Record<string, number> = {
+    exam: 0,
+    topic: 0,
+    mistakes: 0,
+    homework: 0,
+  };
   const topics = new Map<string, { answered: number; correct: number }>();
   const qs = new Map<
     string,
@@ -176,6 +190,8 @@ export function statsFrom(rows: ResultRow[]) {
     attempts: sorted.length,
     byMode,
     answered: answeredAll,
+    /** how many different questions the student has met so far */
+    seen: qs.size,
     pct: answeredAll ? Math.round((correctAll / answeredAll) * 100) : 0,
     examsPassed: exams.filter((e) => e.passed).length,
     lastExams,

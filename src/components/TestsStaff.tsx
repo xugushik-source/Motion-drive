@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./Site";
 import { StatsView } from "./PracticeTests";
+import { TOPIC_NAMES, topicName } from "../lib/topics";
 
 type Item = Record<string, any>;
 
@@ -31,6 +32,7 @@ export function TestsOverview() {
           Пока никто не прошёл тест (или у вас ещё нет учеников в группах).
         </p>
       )}
+      <HomeworkPanel students={students} />
       {students.map((s) => (
         <article className="form-card student-test" key={s.id}>
           <header>
@@ -42,18 +44,21 @@ export function TestsOverview() {
           <p className="muted">
             Попыток: {s.attempts}
             {s.attempts ? ` · верных ответов ${s.pct}%` : ""}
+            {s.hw ? ` · невыполненных заданий: ${s.hw}` : ""}
             {s.lastExam
               ? ` · последний экзамен ${s.lastExam.score}/${s.lastExam.total} (${s.lastExam.passed ? "сдан" : "не сдан"})`
               : ""}
           </p>
           {s.weak.length > 0 && (
             <p>
-              <b>Слабо:</b> {s.weak.join("; ")}
+              <b>Слабо:</b>{" "}
+              {s.weak.map((c: string) => topicName(c, "ru")).join("; ")}
             </p>
           )}
           {s.strong.length > 0 && (
             <p>
-              <b>Сильно:</b> {s.strong.join("; ")}
+              <b>Сильно:</b>{" "}
+              {s.strong.map((c: string) => topicName(c, "ru")).join("; ")}
             </p>
           )}
           <button
@@ -85,7 +90,28 @@ function StudentTests({ id, close }: { id: string; close: () => void }) {
         Назад к списку
       </button>
       <h2>{data.student.name}</h2>
-      <StatsView data={{ stats: data.stats, note: null }} lang="ru" />
+      <StatsView
+        data={{
+          stats: data.stats,
+          note: null,
+          missedQ: data.missedQ,
+          bankTotal: data.bankTotal,
+        }}
+        lang="ru"
+      />
+      {data.homework?.length > 0 && (
+        <>
+          <h3>Домашние задания ученика</h3>
+          <ul className="plain-list">
+            {data.homework.map((h: Item) => (
+              <li key={h.id}>
+                {h.title} · {h.count} вопросов:{" "}
+                {h.done ? `выполнено ${h.score}/${h.total}` : "не выполнено"}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <form
         className="form-card"
         onSubmit={async (e) => {
@@ -116,6 +142,178 @@ function StudentTests({ id, close }: { id: string; close: () => void }) {
   );
 }
 
+/** Homework: the lecturer picks students, themes and the number of questions; the list shows who has done it. */
+function HomeworkPanel({ students }: { students: Item[] }) {
+  const [list, setList] = useState<Item[]>([]);
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [topics, setTopics] = useState<string[]>([]);
+  const [count, setCount] = useState(20);
+  const [due, setDue] = useState("");
+  const [who, setWho] = useState<string[]>([]);
+  const [msg, setMsg] = useState("");
+  const load = () =>
+    api("exam/hw-list", {})
+      .then((r) => setList(r.homework || []))
+      .catch(() => {});
+  useEffect(() => {
+    void load();
+  }, []);
+  const toggle = (arr: string[], v: string) =>
+    arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
+  async function create() {
+    setMsg("");
+    try {
+      await api("exam/hw-create", {
+        title,
+        topics,
+        count,
+        due: due || undefined,
+        user_ids: who,
+      });
+      setOpen(false);
+      setTitle("");
+      setTopics([]);
+      setWho([]);
+      await load();
+    } catch (e) {
+      setMsg("Ошибка: " + String((e as Error).message));
+    }
+  }
+  return (
+    <section className="form-card homework-panel">
+      <h3>Домашние задания</h3>
+      <p className="muted">
+        Выберите учеников, темы и число вопросов. Ученик увидит задание у себя
+        на странице тестов, а здесь будет видно, кто выполнил и с каким
+        результатом.
+      </p>
+      {!open && (
+        <button className="button small" onClick={() => setOpen(true)}>
+          Задать новое задание
+        </button>
+      )}
+      {open && (
+        <div className="hw-form">
+          <label>
+            Название (необязательно)
+            <input
+              value={title}
+              maxLength={120}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Например: Знаки, неделя 1"
+            />
+          </label>
+          <label>
+            Сколько вопросов
+            <input
+              type="number"
+              min={5}
+              max={100}
+              value={count}
+              onChange={(e) => setCount(Number(e.target.value) || 20)}
+            />
+          </label>
+          <label>
+            Срок
+            <input
+              type="date"
+              value={due}
+              onChange={(e) => setDue(e.target.value)}
+            />
+          </label>
+          <fieldset>
+            <legend>Ученики</legend>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={who.length === students.length && !!students.length}
+                onChange={(e) =>
+                  setWho(e.target.checked ? students.map((s) => s.id) : [])
+                }
+              />
+              <span>Все</span>
+            </label>
+            {students.map((s) => (
+              <label className="checkbox" key={s.id}>
+                <input
+                  type="checkbox"
+                  checked={who.includes(s.id)}
+                  onChange={() => setWho(toggle(who, s.id))}
+                />
+                <span>{s.name}</span>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset>
+            <legend>Темы (ничего не отмечено: вопросы из всех тем)</legend>
+            {Object.keys(TOPIC_NAMES).map((c) => (
+              <label className="checkbox" key={c}>
+                <input
+                  type="checkbox"
+                  checked={topics.includes(c)}
+                  onChange={() => setTopics(toggle(topics, c))}
+                />
+                <span>
+                  {Number(c.slice(1))}. {topicName(c, "ru")}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <button
+            className="button small"
+            disabled={!who.length}
+            onClick={create}
+          >
+            Отправить задание ({who.length})
+          </button>{" "}
+          <button
+            className="button small outline-dark"
+            onClick={() => setOpen(false)}
+          >
+            Отмена
+          </button>
+          {msg && <p className="error">{msg}</p>}
+        </div>
+      )}
+      {list.map((h) => (
+        <article className="hw-item" key={h.id}>
+          <b>{h.title}</b> · {h.count} вопросов
+          {h.topics?.length
+            ? " · " + h.topics.map((c: string) => topicName(c, "ru")).join("; ")
+            : " · все темы"}
+          {h.due ? ` · срок ${h.due}` : ""}{" "}
+          <button
+            className="button small outline-dark"
+            onClick={async () => {
+              if (confirm("Убрать задание?")) {
+                await api("exam/hw-remove", { id: h.id });
+                await load();
+              }
+            }}
+          >
+            Убрать
+          </button>
+          <ul className="plain-list">
+            {h.students.map((st: Item) => (
+              <li key={st.id}>
+                {st.name}:{" "}
+                {st.done ? (
+                  <span className="success">
+                    выполнено {st.score}/{st.total}
+                  </span>
+                ) : (
+                  <span className="muted">ещё не выполнено</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </article>
+      ))}
+    </section>
+  );
+}
+
 const LANGS: [string, string][] = [
   ["ka", "Грузинский"],
   ["ru", "Русский"],
@@ -130,6 +328,7 @@ export function BankAdmin() {
   const [progress, setProgress] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [replace, setReplace] = useState(false);
   const load = async () => {
     const i = await api("exam/info", {});
     setInfo(i);
@@ -145,6 +344,16 @@ export function BankAdmin() {
       const items = JSON.parse(await file.text());
       if (!Array.isArray(items) || !items.length)
         throw new Error("Файл пустой или в другом формате");
+      if (
+        replace &&
+        !confirm(
+          "Все прежние вопросы будут удалены и заменены вопросами из файла. Продолжить?",
+        )
+      ) {
+        setBusy(false);
+        return;
+      }
+      if (replace) await api("admin/bank-clear", {});
       const size = 25;
       for (let i = 0; i < items.length; i += size) {
         setProgress(
@@ -208,6 +417,14 @@ export function BankAdmin() {
           Файл с вопросами (JSON) загружается частями, это занимает до минуты.
           Повторная загрузка того же файла обновляет вопросы, не дублируя их.
         </p>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={replace}
+            onChange={(e) => setReplace(e.target.checked)}
+          />
+          <span>Сначала удалить все прежние вопросы (полная замена банка)</span>
+        </label>
         <input
           type="file"
           accept="application/json,.json"

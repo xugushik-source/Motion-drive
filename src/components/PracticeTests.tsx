@@ -1,11 +1,25 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "./Site";
+import { topicName } from "../lib/topics";
 
 type Item = Record<string, any>;
 type Dict = Record<string, string>;
 
 const RU: Dict = {
+  homework: "Домашнее задание",
+  homeworkHint: "Задания от вашего лектора.",
+  hwDue: "срок до",
+  hwDone: "выполнено",
+  hwStart: "Выполнить",
+  hwAgain: "Пройти ещё раз",
+  hwQuestions: "вопросов",
+  seen: "Вопросов пройдено",
+  of: "из",
+  askedWrong: "Где ошибается",
+  rightIs: "Верно",
+  trend: "Результаты экзаменов",
   exitTest: "Выйти без сохранения",
   questionMap: "Все вопросы",
   unansweredLeft: "Без ответа:",
@@ -58,6 +72,18 @@ const RU: Dict = {
 };
 const EN: Dict = {
   ...RU,
+  homework: "Homework",
+  homeworkHint: "Tasks from your lecturer.",
+  hwDue: "due",
+  hwDone: "done",
+  hwStart: "Start",
+  hwAgain: "Do it again",
+  hwQuestions: "questions",
+  seen: "Questions covered",
+  of: "of",
+  askedWrong: "Where mistakes happen",
+  rightIs: "Correct",
+  trend: "Exam results",
   exitTest: "Exit without saving",
   questionMap: "All questions",
   unansweredLeft: "Unanswered:",
@@ -110,6 +136,18 @@ const EN: Dict = {
 };
 const HY: Dict = {
   ...RU,
+  homework: "Տնային առաջադրանք",
+  homeworkHint: "Առաջադրանքներ ձեր դասախոսից։",
+  hwDue: "ժամկետ՝",
+  hwDone: "կատարված է",
+  hwStart: "Կատարել",
+  hwAgain: "Կրկնել",
+  hwQuestions: "հարց",
+  seen: "Անցած հարցեր",
+  of: "՝",
+  askedWrong: "Որտեղ է սխալվում",
+  rightIs: "Ճիշտ է",
+  trend: "Քննությունների արդյունքները",
   exitTest: "Դուրս գալ առանց պահպանելու",
   questionMap: "Բոլոր հարցերը",
   unansweredLeft: "Առանց պատասխանի՝",
@@ -163,6 +201,18 @@ const HY: Dict = {
 };
 const KA: Dict = {
   ...RU,
+  homework: "საშინაო დავალება",
+  homeworkHint: "დავალებები თქვენი ლექტორისგან.",
+  hwDue: "ვადა",
+  hwDone: "შესრულებულია",
+  hwStart: "შესრულება",
+  hwAgain: "თავიდან გავლა",
+  hwQuestions: "კითხვა",
+  seen: "გავლილი კითხვები",
+  of: "/",
+  askedWrong: "სად ცდება",
+  rightIs: "სწორია",
+  trend: "გამოცდების შედეგები",
   exitTest: "გასვლა შენახვის გარეშე",
   questionMap: "ყველა კითხვა",
   unansweredLeft: "უპასუხო:",
@@ -229,7 +279,12 @@ export function StatsView({
   data,
   lang,
 }: {
-  data: { stats: Item; note: Item | null };
+  data: {
+    stats: Item;
+    note: Item | null;
+    missedQ?: Item[];
+    bankTotal?: number;
+  };
   lang: string;
 }) {
   const T = ptext(lang);
@@ -259,6 +314,14 @@ export function StatsView({
           <span>{s.examsPassed}</span>
           <p>{T.examsPassed}</p>
         </div>
+        {data.bankTotal ? (
+          <div>
+            <span>
+              {s.seen}/{data.bankTotal}
+            </span>
+            <p>{T.seen}</p>
+          </div>
+        ) : null}
       </div>
       <p className={s.ready ? "success" : "muted"}>
         <b>{s.ready ? T.ready : T.notReady}</b>
@@ -266,7 +329,7 @@ export function StatsView({
       {data.note && <NoteBox note={data.note} T={T} />}
       {s.lastExams.length > 0 && (
         <>
-          <h3>{T.lastExams}</h3>
+          <h3>{T.trend}</h3>
           <p className="exam-history">
             {s.lastExams.map((e: Item, i: number) => (
               <span
@@ -282,28 +345,45 @@ export function StatsView({
       {s.weak.length > 0 && (
         <>
           <h3>{T.weak}</h3>
-          <TopicBars list={s.weak} T={T} />
+          <TopicBars list={s.weak} T={T} lang={lang} />
         </>
       )}
       {s.strong.length > 0 && (
         <>
           <h3>{T.strong}</h3>
-          <TopicBars list={s.strong} T={T} />
+          <TopicBars list={s.strong} T={T} lang={lang} />
         </>
       )}
       {mid.length > 0 && (
         <>
           <h3>{T.middle}</h3>
-          <TopicBars list={mid} T={T} />
+          <TopicBars list={mid} T={T} lang={lang} />
         </>
       )}
-      {s.missed.length > 0 && (
+      {(data.missedQ?.length || s.missed.length) > 0 && (
         <>
-          <h3>{T.missed}</h3>
-          <ul className="plain-list">
-            {s.missed.slice(0, 8).map((m: Item) => (
+          <h3>{T.askedWrong}</h3>
+          <ul className="missed-list">
+            {(data.missedQ || s.missed).slice(0, 10).map((m: Item) => (
               <li key={m.id}>
-                {T.ticket} №{m.id} · {m.topic} · {m.wrong}×
+                <b>
+                  {T.ticket} №{m.id}
+                </b>{" "}
+                · {topicName(m.topic, lang)} · {m.wrong}×
+                {m.text && (
+                  <>
+                    <br />
+                    <span>{m.text}</span>
+                    {m.answer && (
+                      <>
+                        <br />
+                        <small className="success">
+                          {T.rightIs}: {m.answer}
+                        </small>
+                      </>
+                    )}
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -320,13 +400,13 @@ function NoteBox({ note, T }: { note: Item; T: Dict }) {
     </p>
   );
 }
-function TopicBars({ list, T }: { list: Item[]; T: Dict }) {
+function TopicBars({ list, T, lang }: { list: Item[]; T: Dict; lang: string }) {
   return (
     <ul className="topic-bars">
       {list.map((t) => (
         <li key={t.topic} className={"lv-" + t.level}>
           <span>
-            {t.topic}
+            {topicName(t.topic, lang)}
             <small>
               {" "}
               · {t.correct}/{t.answered} {T.answered}
@@ -366,9 +446,8 @@ export default function PracticeTests({
   loginHref: string;
 }) {
   const [info, setInfo] = useState<Item | null>(null);
-  const [stats, setStats] = useState<{ stats: Item; note: Item | null } | null>(
-    null,
-  );
+  const [stats, setStats] = useState<Item | null>(null);
+  const [hw, setHw] = useState<Item[]>([]);
   const [lang, setLang] = useState(locale);
   const [attempt, setAttempt] = useState<Item | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -384,7 +463,10 @@ export default function PracticeTests({
   const load = async () => {
     try {
       setInfo(await api("exam/info", {}));
-      if (user) setStats(await api("exam/stats", {}));
+      if (user) {
+        setStats(await api("exam/stats", {}));
+        setHw((await api("exam/hw-list", {})).homework || []);
+      }
     } catch {
       /* the screen shows what it has */
     }
@@ -396,13 +478,14 @@ export default function PracticeTests({
     if (info?.langs?.length && !info.langs.includes(lang))
       setLang(info.langs[0]);
   }, [info]);
-  async function start(mode: string) {
+  async function start(mode: string, homework?: string) {
     setError("");
     setBusy(true);
     try {
       const a = await api("exam/start", {
         mode,
         topic: mode === "topic" ? topic : undefined,
+        homework,
       });
       setAnswers({});
       setResult(null);
@@ -434,6 +517,14 @@ export default function PracticeTests({
       submitting.current = false;
     }
   }
+  useEffect(() => {
+    if (!attempt) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [attempt]);
   useEffect(() => {
     if (!attempt || attempt.mode !== "exam") return;
     const tick = () =>
@@ -493,6 +584,42 @@ export default function PracticeTests({
             {result.need} / {result.total}
           </p>
         )}
+        <ul className="topic-bars">
+          {Object.entries(
+            (result.answers as Item[]).reduce(
+              (m: Record<string, number[]>, a: Item) => {
+                const r = m[a.topic] || [0, 0];
+                r[1]++;
+                if (a.selected === a.correct) r[0]++;
+                m[a.topic] = r;
+                return m;
+              },
+              {},
+            ),
+          )
+            .sort((a, b) => a[1][0] / a[1][1] - b[1][0] / b[1][1])
+            .map(([code, [ok, n]]) => {
+              const pct = Math.round((ok / n) * 100);
+              return (
+                <li
+                  key={code}
+                  className={
+                    "lv-" + (pct < 70 ? "weak" : pct >= 85 ? "strong" : "mid")
+                  }
+                >
+                  <span>
+                    {topicName(code, lang)}
+                    <small>
+                      {" "}
+                      · {ok}/{n}
+                    </small>
+                  </span>
+                  <i style={{ width: Math.max(4, pct) + "%" }} />
+                  <b>{pct}%</b>
+                </li>
+              );
+            })}
+        </ul>
         {langPicker}
         {result.answers.map((q: Item, i: number) => {
           const tr = text(q);
@@ -547,7 +674,7 @@ export default function PracticeTests({
         return;
       void finish();
     };
-    return (
+    return createPortal(
       <div
         className="exam-screen"
         tabIndex={0}
@@ -680,7 +807,8 @@ export default function PracticeTests({
             {error}
           </p>
         )}
-      </div>
+      </div>,
+      document.body,
     );
   }
 
@@ -690,6 +818,37 @@ export default function PracticeTests({
       <h2>{T.title}</h2>
       <p className="notice">{T.notice}</p>
       {langPicker}
+      {hw.length > 0 && (
+        <section className="form-card homework-box">
+          <h3>{T.homework}</h3>
+          <p className="muted">{T.homeworkHint}</p>
+          <ul className="plain-list">
+            {hw.map((h) => (
+              <li key={h.id}>
+                <b>{h.title}</b> · {h.count} {T.hwQuestions}
+                {h.topics?.length
+                  ? " · " +
+                    h.topics.map((c: string) => topicName(c, locale)).join("; ")
+                  : ""}
+                {h.due ? ` · ${T.hwDue} ${h.due}` : ""}
+                {h.done && (
+                  <span className="chip success">
+                    {" "}
+                    {T.hwDone}: {h.score}/{h.total}
+                  </span>
+                )}{" "}
+                <button
+                  className="button small"
+                  disabled={busy}
+                  onClick={() => start("homework", h.id)}
+                >
+                  {h.done ? T.hwAgain : T.hwStart}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="mode-grid">
         <section className="form-card mode-card">
           <h3>{T.exam}</h3>
@@ -713,7 +872,7 @@ export default function PracticeTests({
             <option value="">{T.chooseTopic}</option>
             {(info?.topics || []).map((t: Item) => (
               <option key={t.topic} value={t.topic}>
-                {t.topic} · {t.count}
+                {topicName(t.topic, locale)} · {t.count}
               </option>
             ))}
           </select>
@@ -746,7 +905,7 @@ export default function PracticeTests({
       {stats && stats.stats.attempts > 0 && (
         <details className="my-stats" open>
           <summary>{T.myStats}</summary>
-          <StatsView data={stats} lang={locale} />
+          <StatsView data={stats as any} lang={locale} />
         </details>
       )}
     </div>

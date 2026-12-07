@@ -254,6 +254,31 @@ async function resultRows(userId: string): Promise<ResultRow[]> {
     };
   });
 }
+/** Homework given to one student and whether he has done it. */
+async function homeworkFor(userId: string): Promise<Row[]> {
+  const done = await records("hwdone");
+  return (await records("homework"))
+    .filter(
+      (h) =>
+        h.status === "published" && (h.user_ids as string[])?.includes(userId),
+    )
+    .map((h) => {
+      const d = done.find((x) => x.id === `hwdone:${h.id}:${userId}`);
+      return {
+        id: h.id,
+        title: h.title,
+        topics: h.topics,
+        count: h.count,
+        due: h.due,
+        by_name: h.by_name,
+        created: h.created,
+        done: !!d,
+        score: d ? Number(d.score) : null,
+        total: d ? Number(d.total) : null,
+      };
+    })
+    .sort((a, b) => String(b.created).localeCompare(String(a.created)));
+}
 async function approved(kind: string) {
   return (await records(kind)).filter(
     (r) =>
@@ -1410,10 +1435,9 @@ export async function POST(
         return json({
           langs,
           total: [...counts.values()].reduce((a, b) => a + b, 0),
-          topics: [...counts.entries()].map(([topic, count]) => ({
-            topic,
-            count,
-          })),
+          topics: [...counts.entries()]
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([topic, count]) => ({ topic, count })),
         });
       }
       if (p[1] === "stats") {
@@ -1430,9 +1454,25 @@ export async function POST(
         const note = (await records("examnote")).find(
           (r) => r.id === "examnote:" + sid,
         );
+        const stats = statsFrom(await resultRows(sid));
+        // The questions he misses most, with their text, so that a lecturer sees exactly what to explain.
+        const bank = new Map((await loadBank()).map((q) => [q.id, q]));
+        const missedQ = stats.missed.slice(0, 10).map((m) => {
+          const q = bank.get(m.id);
+          const t = q ? q.tr.ru || Object.values(q.tr)[0] : undefined;
+          return {
+            ...m,
+            text: t?.q || "",
+            answer: t && q ? t.o[q.correct - 1] || "" : "",
+            images: q?.images || [],
+          };
+        });
         return json({
           student: { id: st.id, name: st.name },
-          stats: statsFrom(await resultRows(sid)),
+          stats,
+          bankTotal: bank.size,
+          missedQ,
+          homework: await homeworkFor(sid),
           note: note ? { text: note.text, by: note.by, at: note.at } : null,
         });
       }
@@ -1460,6 +1500,8 @@ export async function POST(
             attempts: st.attempts,
             pct: st.pct,
             lastExam: lastExam || null,
+            seen: st.seen,
+            hw: (await homeworkFor(String(n.id))).filter((h) => !h.done).length,
             weak: st.weak.slice(0, 3).map((t) => t.topic),
             strong: st.strong.slice(0, 3).map((t) => t.topic),
             ready: st.ready,
@@ -1487,22 +1529,128 @@ export async function POST(
         );
         return json({ ok: true });
       }
+      if (p[1] === "hw-create") {
+        // A lecturer (or the office) gives a student, or a whole group, a set of questions to work through.
+        if (!isStaff(user.role) && user.role !== "lecturer")
+          return fail("forbidden", 403);
+        const v = z
+          .object({
+            title: z.string().trim().max(120).default(""),
+            topics: z.array(z.string().max(20)).max(40).default([]),
+            count: z.number().int().min(5).max(100).default(20),
+            due: z
+              .string()
+              .regex(/^\d{4}-\d{2}-\d{2}$/)
+              .optional(),
+            user_ids: z.array(z.string().max(80)).min(1).max(100),
+          })
+          .parse(body);
+        for (const sid of v.user_ids)
+          if (!(await canSeeTests(user, sid))) return fail("forbidden", 403);
+        const id = "hw:" + randomUUID();
+        await saveRecord(
+          "homework",
+          id,
+          {
+            title: v.title || "Домашнее задание",
+            topics: v.topics,
+            count: v.count,
+            due: v.due || "",
+            user_ids: v.user_ids,
+            by: String(user.id),
+            by_name: String(user.name),
+            created: new Date().toISOString(),
+            status: "published",
+          },
+          String(user.id),
+        );
+        return json({ id });
+      }
+      if (p[1] === "hw-list") {
+        if (!isStaff(user.role) && user.role !== "lecturer")
+          return json({ homework: await homeworkFor(String(user.id)) });
+        const done = await records("hwdone");
+        const names = new Map(
+          (await all("SELECT id,name FROM users WHERE role='student'")).map(
+            (u) => [String(u.id), String(u.name)],
+          ),
+        );
+        const list = (await records("homework"))
+          .filter(
+            (h) =>
+              h.status === "published" &&
+              (isStaff(user.role) || h.by === String(user.id)),
+          )
+          .map((h) => ({
+            id: h.id,
+            title: h.title,
+            topics: h.topics,
+            count: h.count,
+            due: h.due,
+            by_name: h.by_name,
+            created: h.created,
+            students: (h.user_ids as string[]).map((sid) => {
+              const d = done.find((x) => x.id === `hwdone:${h.id}:${sid}`);
+              return {
+                id: sid,
+                name: names.get(sid) || "—",
+                done: !!d,
+                score: d ? Number(d.score) : null,
+                total: d ? Number(d.total) : null,
+                at: d ? String(d.at) : null,
+              };
+            }),
+          }))
+          .sort((a, b) => String(b.created).localeCompare(String(a.created)));
+        return json({ homework: list });
+      }
+      if (p[1] === "hw-remove") {
+        if (!isStaff(user.role) && user.role !== "lecturer")
+          return fail("forbidden", 403);
+        const v = z.object({ id: z.string().max(100) }).parse(body);
+        const h = (await records("homework")).find((x) => x.id === v.id);
+        if (!h || (!isStaff(user.role) && h.by !== String(user.id)))
+          return fail("notFound", 404);
+        const { id: _id, ...rest } = h;
+        await saveRecord(
+          "homework",
+          v.id,
+          { ...rest, status: "removed" },
+          String(user.id),
+        );
+        return json({ ok: true });
+      }
       if (p[1] === "start") {
         const langs = await bankLangs();
         const bank = langs.length ? await loadBank() : [];
         if (bank.length) {
           const v = z
             .object({
-              mode: z.enum(["exam", "topic", "mistakes"]).default("exam"),
+              mode: z
+                .enum(["exam", "topic", "mistakes", "homework"])
+                .default("exam"),
               topic: z.string().max(200).optional(),
               count: z.number().int().min(1).max(100).optional(),
+              homework: z.string().max(100).optional(),
             })
             .parse(body);
+          let hw: Row | undefined;
+          if (v.mode === "homework") {
+            hw = (await homeworkFor(String(user.id))).find(
+              (h) => h.id === v.homework,
+            );
+            if (!hw) return fail("notFound", 404);
+            v.count = Number(hw.count);
+          }
           const wrongIds =
             v.mode === "mistakes"
               ? statsFrom(await resultRows(String(user.id))).wrongIds
               : [];
-          const qs = pickQuestions(bank, langs, { ...v, wrongIds });
+          const qs = pickQuestions(bank, langs, {
+            ...v,
+            topics: hw ? (hw.topics as string[]) : undefined,
+            wrongIds,
+          });
           if (!qs.length) return fail("noQuestions");
           const id = randomUUID();
           const minutes = v.mode === "exam" ? EXAM_MINUTES : 180;
@@ -1514,7 +1662,7 @@ export async function POST(
             .run(
               id,
               user.id,
-              JSON.stringify({ v: 2, questions: qs }),
+              JSON.stringify({ v: 2, questions: qs, hw: hw?.id }),
               deadline,
               v.mode,
             );
@@ -1525,6 +1673,7 @@ export async function POST(
             minutes,
             langs,
             need: v.mode === "exam" ? passMark(qs.length) : null,
+            homework: hw ? { id: hw.id, title: hw.title } : null,
             questions: qs.map(({ correct, ...q }) => q),
           });
         }
@@ -1585,6 +1734,20 @@ export async function POST(
                 qs.length,
                 mode,
               );
+            if (parsed.hw) {
+              await saveRecord(
+                "hwdone",
+                `hwdone:${parsed.hw}:${user.id}`,
+                {
+                  hw: parsed.hw,
+                  user_id: String(user.id),
+                  score,
+                  total: qs.length,
+                  at: new Date().toISOString(),
+                },
+                String(user.id),
+              );
+            }
             const need = mode === "exam" ? passMark(qs.length) : null;
             return json({
               score,
@@ -2113,6 +2276,17 @@ export async function POST(
             );
         });
         return json({ count: v.items.length });
+      }
+      if (p[1] === "bank-clear") {
+        // Replacing the whole bank (the old questions and their pictures) before a new file is loaded.
+        if (user.role !== "admin") return fail("forbidden", 403);
+        await db
+          .prepare("DELETE FROM records WHERE kind IN ('bank','bankimg')")
+          .run();
+        await db
+          .prepare("INSERT INTO audit(actor,action,after_value) VALUES(?,?,?)")
+          .run(user.id, "bank:clear", "{}");
+        return json({ ok: true });
       }
       if (p[1] === "bank-langs") {
         const v = z
