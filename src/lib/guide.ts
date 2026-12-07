@@ -15,7 +15,7 @@ export type Guide = {
   sections: GuideSection[];
 };
 
-const SITE = "https://motion-drive.vercel.app";
+const SITE = "https://motiondrive.ge";
 
 export const OWNER_GUIDE: Guide = {
   title: "Инструкция для владельцев",
