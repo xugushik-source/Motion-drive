@@ -6,6 +6,12 @@ type Item = Record<string, any>;
 type Dict = Record<string, string>;
 
 const RU: Dict = {
+  exitTest: "Выйти без сохранения",
+  questionMap: "Все вопросы",
+  unansweredLeft: "Без ответа:",
+  settings: "Настройки",
+  prevQ: "Предыдущий вопрос",
+  nextQ: "Следующий вопрос",
   title: "Тренировочные тесты",
   lang: "Язык вопросов",
   exam: "Экзамен",
@@ -52,6 +58,12 @@ const RU: Dict = {
 };
 const EN: Dict = {
   ...RU,
+  exitTest: "Exit without saving",
+  questionMap: "All questions",
+  unansweredLeft: "Unanswered:",
+  settings: "Settings",
+  prevQ: "Previous question",
+  nextQ: "Next question",
   title: "Practice tests",
   lang: "Question language",
   exam: "Exam",
@@ -98,6 +110,12 @@ const EN: Dict = {
 };
 const HY: Dict = {
   ...RU,
+  exitTest: "Դուրս գալ առանց պահպանելու",
+  questionMap: "Բոլոր հարցերը",
+  unansweredLeft: "Առանց պատասխանի՝",
+  settings: "Կարգավորումներ",
+  prevQ: "Նախորդ հարցը",
+  nextQ: "Հաջորդ հարցը",
   title: "Փորձնական թեստեր",
   lang: "Հարցերի լեզուն",
   exam: "Քննություն",
@@ -145,6 +163,12 @@ const HY: Dict = {
 };
 const KA: Dict = {
   ...RU,
+  exitTest: "გასვლა შენახვის გარეშე",
+  questionMap: "ყველა კითხვა",
+  unansweredLeft: "უპასუხო:",
+  settings: "პარამეტრები",
+  prevQ: "წინა კითხვა",
+  nextQ: "შემდეგი კითხვა",
   title: "სავარჯიშო ტესტები",
   lang: "კითხვების ენა",
   exam: "გამოცდა",
@@ -351,6 +375,8 @@ export default function PracticeTests({
   const [result, setResult] = useState<Item | null>(null);
   const [topic, setTopic] = useState("");
   const [seconds, setSeconds] = useState(0);
+  const [cur, setCur] = useState(0);
+  const [panel, setPanel] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submitting = useRef(false);
@@ -380,6 +406,8 @@ export default function PracticeTests({
       });
       setAnswers({});
       setResult(null);
+      setCur(0);
+      setPanel(false);
       setAttempt(a);
       if (a.mode === "exam")
         setSeconds(Math.max(0, Math.ceil((a.deadline - Date.now()) / 1000)));
@@ -501,53 +529,152 @@ export default function PracticeTests({
       </div>
     );
 
-  if (attempt)
+  if (attempt) {
+    const qs: Item[] = attempt.questions;
+    const q = qs[cur]!;
+    const tr = text(q);
+    const total = qs.length;
+    const left = qs.filter((x) => answers[x.id] === undefined).length;
+    const choose = (n: number) => {
+      if (n < tr.o.length) setAnswers((a) => ({ ...a, [q.id]: n }));
+    };
+    const go = (d: number) => {
+      setPanel(false);
+      setCur((c) => Math.max(0, Math.min(total - 1, c + d)));
+    };
+    const finishNow = () => {
+      if (left > 0 && !confirm(`${T.unansweredLeft} ${left}. ${T.finish}?`))
+        return;
+      void finish();
+    };
     return (
-      <div className="exam-layout">
-        {attempt.mode === "exam" && (
-          <div className="exam-timer">
-            {T.timer}: {Math.floor(seconds / 60)}:
-            {String(seconds % 60).padStart(2, "0")}
+      <div
+        className="exam-screen"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (/^[1-6]$/.test(e.key)) choose(Number(e.key) - 1);
+          if (e.key === "ArrowLeft") go(-1);
+          if (e.key === "ArrowRight") go(1);
+        }}
+      >
+        <div className="exam-top">
+          <b>
+            {cur + 1} / {total}
+          </b>
+          {attempt.mode === "exam" && (
+            <span className="exam-clock">
+              {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+            </span>
+          )}
+        </div>
+        <div className="exam-body">
+          <div className="exam-col">
+            {q.images?.map((n: string) => (
+              <img
+                key={n}
+                className="exam-img"
+                src={"/api/exam/image/" + n}
+                alt=""
+              />
+            ))}
+            <div className="q-box">{tr.q}</div>
+            <ol className="q-opts">
+              {tr.o.map((o: string, n: number) => (
+                <li key={n} className={answers[q.id] === n ? "chosen" : ""}>
+                  <span className="q-num">{n + 1}</span>
+                  <span className="q-text">{o}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="exam-gear"
+          aria-label={T.settings}
+          onClick={() => setPanel(!panel)}
+        >
+          ⚙
+        </button>
+        {panel && (
+          <div className="exam-panel" role="dialog">
+            {langPicker}
+            <p className="exam-map-title">{T.questionMap}</p>
+            <div className="exam-map">
+              {qs.map((x, i) => (
+                <button
+                  type="button"
+                  key={x.id}
+                  className={
+                    (answers[x.id] !== undefined ? "done " : "") +
+                    (i === cur ? "now" : "")
+                  }
+                  onClick={() => {
+                    setCur(i);
+                    setPanel(false);
+                  }}
+                >
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="button small"
+              onClick={finishNow}
+              disabled={busy}
+            >
+              {T.finish}
+            </button>
+            <button
+              type="button"
+              className="button small outline-dark"
+              onClick={() => {
+                if (confirm(T.exitTest + "?")) {
+                  setAttempt(null);
+                  setPanel(false);
+                }
+              }}
+            >
+              {T.exitTest}
+            </button>
           </div>
         )}
-        {langPicker}
-        {attempt.questions.map((q: Item, i: number) => {
-          const tr = text(q);
-          return (
-            <fieldset className="question-card" key={q.id}>
-              <legend>
-                {i + 1}. {tr.q}
-              </legend>
-              {q.images?.map((n: string) => (
-                <img
-                  key={n}
-                  className="exam-img"
-                  src={"/api/exam/image/" + n}
-                  alt=""
-                />
-              ))}
-              {tr.o.map((o: string, n: number) => (
-                <label
-                  key={n}
-                  className={
-                    "answer-option " + (answers[q.id] === n ? "chosen" : "")
-                  }
-                >
-                  <input
-                    type="radio"
-                    name={q.id}
-                    checked={answers[q.id] === n}
-                    onChange={() => setAnswers((a) => ({ ...a, [q.id]: n }))}
-                  />
-                  {o}
-                </label>
-              ))}
-            </fieldset>
-          );
-        })}
-        <button className="button" onClick={finish} disabled={busy}>
-          {T.finish}
-        </button>
+        <div className="exam-bar">
+          <button
+            type="button"
+            aria-label={T.prevQ}
+            disabled={cur === 0}
+            onClick={() => go(-1)}
+          >
+            ‹
+          </button>
+          {[0, 1, 2, 3].map((n) => (
+            <button
+              type="button"
+              key={n}
+              className={answers[q.id] === n ? "chosen" : ""}
+              disabled={n >= tr.o.length}
+              onClick={() => choose(n)}
+            >
+              {n + 1}
+            </button>
+          ))}
+          {cur === total - 1 ? (
+            <button
+              type="button"
+              aria-label={T.finish}
+              className="fin"
+              onClick={finishNow}
+            >
+              ✓
+            </button>
+          ) : (
+            <button type="button" aria-label={T.nextQ} onClick={() => go(1)}>
+              ›
+            </button>
+          )}
+        </div>
         {error && (
           <p className="error" role="alert">
             {error}
@@ -555,6 +682,7 @@ export default function PracticeTests({
         )}
       </div>
     );
+  }
 
   const mistakes = stats?.stats?.wrongIds?.length || 0;
   return (
