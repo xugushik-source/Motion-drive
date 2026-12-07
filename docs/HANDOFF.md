@@ -318,3 +318,10 @@
 - Лектор видит результаты учеников из своих записей в теорию (`theory_enrollments`) и своих броней; чужих нет (403). Рекомендация лектора: `examnote:<id ученика>`.
 - Экраны: `PracticeTests.tsx` (ученик, статистика), `TestsStaff.tsx` (лектор/офис `TestsOverview`, владелец `BankAdmin`).
 - Данные банка (1031 вопрос, ru/hy/ka, 532 картинки) подготовлены из книги AutoAcademy (источник: приказ МИД Грузии №814, данные на 2026-11-14), в репозиторий НЕ добавлены: вопрос прав на русский и армянский переводы открыт. Загружаются файлом через «Банк вопросов».
+
+## Домен motiondrive.ge (Magti, DNS в Cloudflare)
+- Домен куплен у Magticom (он же регистратор `.ge`), оплачен до 03.12.2027, 30 ₾ в год. Проект Vercel `motion-drive` уже содержит `motiondrive.ge` и `www.motiondrive.ge` (редирект на корневой).
+- **Где менять серверы имён:** вход в MyMagti (https://www.magticom.ge/ru/mymagti, номер + пароль + SMS) → вверху стрелка ⌄ рядом с номером → выбрать услугу `motiondrive.ge` → блок «Настройки» → **NameServers**. «DS Records», «Перенести домен», «Хостинг» не нужны. Публичная страница magticom.ge/ru/services/domain (вкладка «Перенос домена») ведёт только в форму переноса, не туда.
+- **Cloudflare (аккаунт школы, тариф Free):** серверы `frida.ns.cloudflare.com` и `javier.ns.cloudflare.com`. Записи (все «DNS only», серое облако): A `@` 216.198.79.1, A `@` 64.29.17.1, CNAME `www` → bff709b77075d968.vercel-dns-017.com. Сделано и проверено на экране.
+- После смены NS у Magti: в Cloudflare нажать «I updated my nameservers»; проверка: `https://dns.google/resolve?name=motiondrive.ge&type=NS` должна показать frida и javier; затем выставить `APP_URL=https://motiondrive.ge` в Vercel, заменить ссылки `motion-drive.vercel.app` (`src/lib/guide.ts`, `src/lib/public-content.ts`), перевыложить, проверить вход/запись.
+- На 07.12.2026 NS у Magti ещё старые (`ns1/ns2.hosting.magticom.ge`, зоны там нет, домен не отвечает).
