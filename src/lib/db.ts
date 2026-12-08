@@ -303,9 +303,18 @@ async function resetAdmin(client: PoolClient) {
     ).rowCount
   )
     return;
-  const admins = await client.query(
-    "SELECT id,username FROM motion_drive.users WHERE role='admin'",
-  );
+  // the account made from BOOTSTRAP_ADMIN_EMAIL; otherwise the only administrator there is
+  const bootEmail = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
+  let admins = bootEmail
+    ? await client.query(
+        "SELECT id,username FROM motion_drive.users WHERE role='admin' AND lower(email)=$1",
+        [bootEmail],
+      )
+    : { rowCount: 0, rows: [] as any[] };
+  if (admins.rowCount !== 1)
+    admins = await client.query(
+      "SELECT id,username FROM motion_drive.users WHERE role='admin'",
+    );
   if (admins.rowCount !== 1) return;
   const a = admins.rows[0];
   await client.query(
