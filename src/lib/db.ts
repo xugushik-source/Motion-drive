@@ -283,6 +283,51 @@ async function bootstrapAdmin(client: PoolClient) {
     "INSERT INTO motion_drive.audit(actor,action) VALUES('bootstrap','admin:create')",
   );
 }
+/**
+ * Recovery of the owner's access. If ADMIN_RESET_PASSWORD (12+ characters) is set in the host's settings and
+ * there is exactly one administrator, his password becomes that value, he is asked to change it at the next
+ * sign-in, and he can also sign in by the name "owner". Done once per value (a marker is kept), so a later
+ * password of his own is never overwritten. Needs access to the host's settings, so it is the owner's door.
+ */
+async function resetAdmin(client: PoolClient) {
+  const password = process.env.ADMIN_RESET_PASSWORD;
+  if (!password || password.length < 12) return;
+  const marker =
+    "adminreset:" +
+    createHash("sha256").update(password).digest("hex").slice(0, 16);
+  if (
+    (
+      await client.query("SELECT 1 FROM motion_drive.records WHERE id=$1", [
+        marker,
+      ])
+    ).rowCount
+  )
+    return;
+  const admins = await client.query(
+    "SELECT id,username FROM motion_drive.users WHERE role='admin'",
+  );
+  if (admins.rowCount !== 1) return;
+  const a = admins.rows[0];
+  await client.query(
+    "UPDATE motion_drive.users SET password=$1,must_change_password=1 WHERE id=$2",
+    [hashPassword(password), a.id],
+  );
+  if (!a.username)
+    await client.query(
+      "UPDATE motion_drive.users SET username='owner' WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM motion_drive.users WHERE lower(username)='owner')",
+      [a.id],
+    );
+  await client.query("DELETE FROM motion_drive.sessions WHERE user_id=$1", [
+    a.id,
+  ]);
+  await client.query(
+    "INSERT INTO motion_drive.records(id,kind,data) VALUES($1,'adminreset','{}')",
+    [marker],
+  );
+  await client.query(
+    "INSERT INTO motion_drive.audit(actor,action) VALUES('bootstrap','admin:reset-password')",
+  );
+}
 /** Accounts listed in SEED_STAFF; nobody knows their password until an administrator sets one. */
 async function seedStaff(client: PoolClient) {
   const taken = async (username: string, except?: string) =>
@@ -365,6 +410,7 @@ export function ensureSchema() {
         );
       }
       await bootstrapAdmin(client);
+      await resetAdmin(client);
       await seedStaff(client);
       await client.query("COMMIT");
     } catch (error) {
