@@ -16,6 +16,10 @@ const RU: Dict = {
   hwAgain: "Пройти ещё раз",
   hwQuestions: "вопросов",
   seen: "Вопросов пройдено",
+  conclusion: "Вывод",
+  sec: "с",
+  avgTime: "Время на вопрос",
+  spent: "Время",
   of: "из",
   askedWrong: "Где ошибается",
   rightIs: "Верно",
@@ -80,6 +84,10 @@ const EN: Dict = {
   hwAgain: "Do it again",
   hwQuestions: "questions",
   seen: "Questions covered",
+  conclusion: "Conclusion",
+  sec: "s",
+  avgTime: "Time per question",
+  spent: "Time",
   of: "of",
   askedWrong: "Where mistakes happen",
   rightIs: "Correct",
@@ -144,6 +152,10 @@ const HY: Dict = {
   hwAgain: "Կրկնել",
   hwQuestions: "հարց",
   seen: "Անցած հարցեր",
+  conclusion: "Եզրակացություն",
+  sec: "վրկ",
+  avgTime: "Ժամանակը մեկ հարցի վրա",
+  spent: "Ժամանակ",
   of: "՝",
   askedWrong: "Որտեղ է սխալվում",
   rightIs: "Ճիշտ է",
@@ -209,6 +221,10 @@ const KA: Dict = {
   hwAgain: "თავიდან გავლა",
   hwQuestions: "კითხვა",
   seen: "გავლილი კითხვები",
+  conclusion: "დასკვნა",
+  sec: "წმ",
+  avgTime: "დრო ერთ კითხვაზე",
+  spent: "დრო",
   of: "/",
   askedWrong: "სად ცდება",
   rightIs: "სწორია",
@@ -284,6 +300,7 @@ export function StatsView({
     note: Item | null;
     missedQ?: Item[];
     bankTotal?: number;
+    insights?: Item[];
   };
   lang: string;
 }) {
@@ -314,6 +331,14 @@ export function StatsView({
           <span>{s.examsPassed}</span>
           <p>{T.examsPassed}</p>
         </div>
+        {s.timed ? (
+          <div>
+            <span>
+              {s.avgSec} {T.sec}
+            </span>
+            <p>{T.avgTime}</p>
+          </div>
+        ) : null}
         {data.bankTotal ? (
           <div>
             <span>
@@ -323,6 +348,18 @@ export function StatsView({
           </div>
         ) : null}
       </div>
+      {data.insights && data.insights.length > 0 && (
+        <div className="insights">
+          <h3>{T.conclusion}</h3>
+          <ul>
+            {data.insights.map((i: Item, n: number) => (
+              <li key={n} className={"ins-" + i.kind}>
+                {i.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <p className={s.ready ? "success" : "muted"}>
         <b>{s.ready ? T.ready : T.notReady}</b>
       </p>
@@ -459,6 +496,16 @@ export default function PracticeTests({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submitting = useRef(false);
+  // seconds spent on each question: the lecturer sees where the student hesitates or rushes
+  const times = useRef<Record<string, number>>({});
+  const watch = useRef<{ id: string; start: number } | null>(null);
+  const flush = () => {
+    if (watch.current)
+      times.current[watch.current.id] =
+        (times.current[watch.current.id] || 0) +
+        (Date.now() - watch.current.start) / 1000;
+    watch.current = null;
+  };
   const T = ptext(locale);
   const load = async () => {
     try {
@@ -488,6 +535,8 @@ export default function PracticeTests({
         homework,
       });
       setAnswers({});
+      times.current = {};
+      watch.current = null;
       setResult(null);
       setCur(0);
       setPanel(false);
@@ -506,7 +555,14 @@ export default function PracticeTests({
     submitting.current = true;
     setBusy(true);
     try {
-      setResult(await api("exam/submit", { id: attempt.id, answers }));
+      flush();
+      setResult(
+        await api("exam/submit", {
+          id: attempt.id,
+          answers,
+          times: times.current,
+        }),
+      );
       setAttempt(null);
       window.scrollTo({ top: 0 });
       void load();
@@ -517,6 +573,12 @@ export default function PracticeTests({
       submitting.current = false;
     }
   }
+  useEffect(() => {
+    if (!attempt) return;
+    flush();
+    const q = attempt.questions[cur];
+    if (q) watch.current = { id: String(q.id), start: Date.now() };
+  }, [cur, attempt]);
   useEffect(() => {
     if (!attempt) return;
     const prev = document.body.style.overflow;
@@ -578,6 +640,12 @@ export default function PracticeTests({
         <h2>
           {result.score} / {result.total}
         </h2>
+        {result.seconds > 0 && (
+          <p className="muted">
+            {T.spent}: {Math.floor(result.seconds / 60)}:
+            {String(result.seconds % 60).padStart(2, "0")}
+          </p>
+        )}
         {result.need !== null && (
           <p className={result.passed ? "success" : "error"}>
             <b>{result.passed ? T.passed : T.failed}</b> · {T.need}:{" "}

@@ -39,7 +39,7 @@ import Today from "./Today";
 import Guide from "./Guide";
 import Chessboard from "./Chessboard";
 import TheoryGroups from "./TheoryGroups";
-import { MyStats } from "./PracticeTests";
+import PracticeTests, { MyStats } from "./PracticeTests";
 import { BankAdmin, TestsOverview } from "./TestsStaff";
 import { AddStudent, SetPersonalId } from "./OfficeStudent";
 import { ExpensesTab, MoneyOverview } from "./Money";
@@ -116,6 +116,7 @@ const SECTIONS: [string, string[]][] = [
       "knowledge",
       "questions",
       "bank",
+      "mytests",
       "results",
       "imports",
       "progress",
@@ -128,7 +129,11 @@ export default function Workspace({ user, locale, t, page, onLogout }: Props) {
     (user.role === "admin" && page === "admin") ||
     ((user.role === "operator" || user.role === "manager") &&
       page === user.role);
-  const initialTab = startsOnToday ? "today" : "bookings";
+  const initialTab = startsOnToday
+    ? "today"
+    : user.role === "student"
+      ? "mytests"
+      : "bookings";
   const [data, setData] = useState<Item | null>(null),
     [tab, setTab] = useState(initialTab),
     [payFocus, setPayFocus] = useState<{ id: string; name: string } | null>(
@@ -202,6 +207,7 @@ export default function Workspace({ user, locale, t, page, onLogout }: Props) {
             ]
           : [
               "bookings",
+              "mytests",
               "mypay",
               "progress",
               "results",
@@ -1134,6 +1140,13 @@ export default function Workspace({ user, locale, t, page, onLogout }: Props) {
               <Empty t={t} />
             )}
           </div>
+        )}
+        {tab === "mytests" && !staff && !instructor && (
+          <PracticeTests
+            locale={locale}
+            user={user}
+            loginHref={"/" + locale + "/account"}
+          />
         )}
         {tab === "results" && !staff && !instructor && (
           <MyStats lang={locale} />

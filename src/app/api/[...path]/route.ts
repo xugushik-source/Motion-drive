@@ -65,6 +65,7 @@ import {
   EXAM_MINUTES,
   passMark,
   pickQuestions,
+  insightsFor,
   statsFrom,
   type BankQ,
   type ResultRow,
@@ -241,6 +242,7 @@ async function resultRows(userId: string): Promise<ResultRow[]> {
         topic: String(a.topic || "—"),
         selected: Number(a.selected),
         correct: Number(a.correct),
+        t: typeof a.t === "number" ? a.t : undefined,
       }));
     } catch {
       /* an old or broken row still counts as an attempt */
@@ -272,9 +274,12 @@ async function homeworkFor(userId: string): Promise<Row[]> {
         due: h.due,
         by_name: h.by_name,
         created: h.created,
+        qids: h.qids || [],
         done: !!d,
         score: d ? Number(d.score) : null,
         total: d ? Number(d.total) : null,
+        seconds: d ? Number(d.seconds || 0) : null,
+        tries: d ? Number(d.tries || 1) : 0,
       };
     })
     .sort((a, b) => String(b.created).localeCompare(String(a.created)));
@@ -1467,12 +1472,30 @@ export async function POST(
             images: q?.images || [],
           };
         });
+        const hwList = await homeworkFor(sid);
+        const insights =
+          sid === String(user.id) && !isStaff(user.role)
+            ? []
+            : insightsFor(stats, {
+                allTopics: [
+                  ...new Set([...bank.values()].map((q) => q.topic)),
+                ].sort(),
+                bankTotal: bank.size,
+                homework: hwList.map((h) => ({
+                  title: String(h.title),
+                  due: String(h.due || ""),
+                  done: !!h.done,
+                  score: h.score as number | null,
+                  total: h.total as number | null,
+                })),
+              });
         return json({
           student: { id: st.id, name: st.name },
           stats,
           bankTotal: bank.size,
           missedQ,
-          homework: await homeworkFor(sid),
+          insights,
+          homework: hwList,
           note: note ? { text: note.text, by: note.by, at: note.at } : null,
         });
       }
@@ -1537,7 +1560,12 @@ export async function POST(
           .object({
             title: z.string().trim().max(120).default(""),
             topics: z.array(z.string().max(20)).max(40).default([]),
-            count: z.number().int().min(5).max(100).default(20),
+            count: z.number().int().min(1).max(100).default(20),
+            // exact question numbers (instead of "so many from these themes")
+            qids: z
+              .array(z.string().regex(/^\d{1,6}$/))
+              .max(100)
+              .default([]),
             due: z
               .string()
               .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -1547,6 +1575,12 @@ export async function POST(
           .parse(body);
         for (const sid of v.user_ids)
           if (!(await canSeeTests(user, sid))) return fail("forbidden", 403);
+        if (v.qids.length) {
+          const known = new Set((await loadBank()).map((q) => q.id));
+          const missing = v.qids.filter((q) => !known.has(q));
+          if (missing.length)
+            return json({ error: "noQuestions", missing }, 400);
+        }
         const id = "hw:" + randomUUID();
         await saveRecord(
           "homework",
@@ -1554,7 +1588,8 @@ export async function POST(
           {
             title: v.title || "Домашнее задание",
             topics: v.topics,
-            count: v.count,
+            qids: v.qids,
+            count: v.qids.length || v.count,
             due: v.due || "",
             user_ids: v.user_ids,
             by: String(user.id),
@@ -1585,6 +1620,7 @@ export async function POST(
             id: h.id,
             title: h.title,
             topics: h.topics,
+            qids: h.qids || [],
             count: h.count,
             due: h.due,
             by_name: h.by_name,
@@ -1597,12 +1633,138 @@ export async function POST(
                 done: !!d,
                 score: d ? Number(d.score) : null,
                 total: d ? Number(d.total) : null,
+                seconds: d ? Number(d.seconds || 0) : null,
+                tries: d ? Number(d.tries || 1) : 0,
                 at: d ? String(d.at) : null,
               };
             }),
           }))
           .sort((a, b) => String(b.created).localeCompare(String(a.created)));
         return json({ homework: list });
+      }
+      if (p[1] === "hw-detail") {
+        // One student's work on one homework, question by question: what he chose, what is right, how long it took.
+        const v = z
+          .object({ id: z.string().max(100), user_id: z.string().max(80) })
+          .parse(body);
+        if (!(await canSeeTests(user, v.user_id)))
+          return fail("forbidden", 403);
+        const d = (await records("hwdone")).find(
+          (r) => r.id === `hwdone:${v.id}:${v.user_id}`,
+        );
+        if (!d) return json({ done: false, questions: [] });
+        const bank = new Map((await loadBank()).map((q) => [q.id, q]));
+        const questions = ((d.answers || []) as Row[]).map((a) => {
+          const q = bank.get(String(a.id));
+          const t = q ? q.tr.ru || Object.values(q.tr)[0] : undefined;
+          return {
+            id: a.id,
+            topic: a.topic,
+            ok: a.selected === a.correct,
+            t: a.t ?? null,
+            text: t?.q || "",
+            images: q?.images || [],
+          };
+        });
+        return json({
+          done: true,
+          score: d.score,
+          total: d.total,
+          seconds: d.seconds || 0,
+          tries: d.tries || 1,
+          at: d.at,
+          questions,
+        });
+      }
+      if (p[1] === "school") {
+        // For the owners: how the whole school does in the tests, where it is weak, which questions fail most.
+        if (!isStaff(user.role)) return fail("forbidden", 403);
+        const rows = await all(
+          "SELECT user_id,created,mode,score,total,answers FROM results ORDER BY created",
+        );
+        const byUser = new Map<string, Row[]>();
+        for (const r of rows) {
+          const a = byUser.get(String(r.user_id)) || [];
+          a.push(r);
+          byUser.set(String(r.user_id), a);
+        }
+        const topics = new Map<string, { n: number; ok: number }>();
+        const qs = new Map<string, { n: number; wrong: number }>();
+        let exams = 0;
+        let passed = 0;
+        const week = new Date(Date.now() - 7 * 86400000)
+          .toISOString()
+          .slice(0, 10);
+        const active = new Set<string>();
+        for (const r of rows) {
+          if (String(r.created).slice(0, 10) >= week)
+            active.add(String(r.user_id));
+          if (String(r.mode || "exam") === "exam") {
+            exams++;
+            if (Number(r.score) >= passMark(Number(r.total))) passed++;
+          }
+          let answers: Row[] = [];
+          try {
+            answers = JSON.parse(String(r.answers));
+          } catch {
+            /* broken row */
+          }
+          for (const a of answers) {
+            const ok = a.selected === a.correct;
+            const t = topics.get(String(a.topic)) || { n: 0, ok: 0 };
+            t.n++;
+            if (ok) t.ok++;
+            topics.set(String(a.topic), t);
+            const q = qs.get(String(a.id)) || { n: 0, wrong: 0 };
+            q.n++;
+            if (!ok) q.wrong++;
+            qs.set(String(a.id), q);
+          }
+        }
+        const bank = new Map((await loadBank()).map((q) => [q.id, q]));
+        const hardest = [...qs.entries()]
+          .filter(([, q]) => q.n >= 5)
+          .map(([id, q]) => ({
+            id,
+            ...q,
+            pct: Math.round((q.wrong / q.n) * 100),
+          }))
+          .sort((a, b) => b.pct - a.pct || b.n - a.n)
+          .slice(0, 12)
+          .map((q) => {
+            const b = bank.get(q.id);
+            const t = b ? b.tr.ru || Object.values(b.tr)[0] : undefined;
+            return {
+              ...q,
+              topic: b?.topic || "",
+              text: t?.q || "",
+              answer: t && b ? t.o[b.correct - 1] || "" : "",
+            };
+          });
+        const hw = await records("homework");
+        const hwdone = await records("hwdone");
+        const given = hw
+          .filter((h) => h.status === "published")
+          .reduce((n, h) => n + (h.user_ids as string[]).length, 0);
+        const doneCount = hwdone.filter((d) =>
+          hw.some((h) => h.id === d.hw && h.status === "published"),
+        ).length;
+        return json({
+          students: byUser.size,
+          active7: active.size,
+          attempts: rows.length,
+          exams,
+          examPassRate: exams ? Math.round((passed / exams) * 100) : null,
+          topics: [...topics.entries()]
+            .map(([topic, t]) => ({
+              topic,
+              answered: t.n,
+              pct: Math.round((t.ok / t.n) * 100),
+            }))
+            .sort((a, b) => a.pct - b.pct),
+          hardest,
+          homework: { given, done: doneCount },
+        });
       }
       if (p[1] === "hw-remove") {
         if (!isStaff(user.role) && user.role !== "lecturer")
@@ -1649,6 +1811,7 @@ export async function POST(
           const qs = pickQuestions(bank, langs, {
             ...v,
             topics: hw ? (hw.topics as string[]) : undefined,
+            ids: hw?.qids?.length ? (hw.qids as string[]) : undefined,
             wrongIds,
           });
           if (!qs.length) return fail("noQuestions");
@@ -1662,7 +1825,12 @@ export async function POST(
             .run(
               id,
               user.id,
-              JSON.stringify({ v: 2, questions: qs, hw: hw?.id }),
+              JSON.stringify({
+                v: 2,
+                questions: qs,
+                hw: hw?.id,
+                started: Date.now(),
+              }),
               deadline,
               v.mode,
             );
@@ -1683,6 +1851,7 @@ export async function POST(
           .object({
             id: z.string(),
             answers: z.record(z.string(), z.number().int().min(-1).max(5)),
+            times: z.record(z.string(), z.number().min(0).max(7200)).optional(),
           })
           .parse(body);
         const a2 = await one(
@@ -1707,7 +1876,17 @@ export async function POST(
               tr: q.tr,
               correct: Number(q.correct),
               selected: late ? -1 : (v2.answers[String(q.id)] ?? -1),
+              t:
+                v2.times?.[String(q.id)] !== undefined
+                  ? Math.round(v2.times[String(q.id)]!)
+                  : undefined,
             }));
+            const seconds = parsed.started
+              ? Math.max(
+                  0,
+                  Math.round((Date.now() - Number(parsed.started)) / 1000),
+                )
+              : 0;
             const score = answers.filter(
               (q) => q.selected === q.correct,
             ).length;
@@ -1723,11 +1902,12 @@ export async function POST(
                 a2.id,
                 user.id,
                 JSON.stringify(
-                  answers.map(({ id, topic, selected, correct }) => ({
+                  answers.map(({ id, topic, selected, correct, t }) => ({
                     id,
                     topic,
                     selected,
                     correct,
+                    t,
                   })),
                 ),
                 score,
@@ -1735,6 +1915,9 @@ export async function POST(
                 mode,
               );
             if (parsed.hw) {
+              const prev = (await records("hwdone")).find(
+                (r) => r.id === `hwdone:${parsed.hw}:${user.id}`,
+              );
               await saveRecord(
                 "hwdone",
                 `hwdone:${parsed.hw}:${user.id}`,
@@ -1743,7 +1926,19 @@ export async function POST(
                   user_id: String(user.id),
                   score,
                   total: qs.length,
+                  seconds,
+                  tries: Number(prev?.tries || 0) + 1,
+                  first_score: prev ? prev.first_score : score,
                   at: new Date().toISOString(),
+                  answers: answers.map(
+                    ({ id, topic, selected, correct, t }) => ({
+                      id,
+                      topic,
+                      selected,
+                      correct,
+                      t,
+                    }),
+                  ),
                 },
                 String(user.id),
               );
@@ -1752,6 +1947,7 @@ export async function POST(
             return json({
               score,
               total: qs.length,
+              seconds,
               mode,
               need,
               passed: need === null ? null : score >= need,

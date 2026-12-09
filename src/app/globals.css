@@ -3121,3 +3121,14 @@ html[data-intro="seen"] .intro-curtain { display: none; }
 .homework-box {
   margin-bottom: 16px;
 }
+.insights { border-left: 4px solid #2b6cb0; background: #f4f8fc; padding: 10px 16px; border-radius: 8px; margin: 12px 0; }
+.insights ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+.insights li.ins-bad { color: #9b1c1c; }
+.insights li.ins-warn { color: #8a5a00; }
+.insights li.ins-good { color: #1b6b3a; }
+.hw-detail { margin-top: 14px; border-top: 2px solid var(--line, #d9dde3); padding-top: 10px; overflow-x: auto; }
+.hw-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 10px; }
+.hw-table th, .hw-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line, #e3e6ea); vertical-align: top; }
+.hw-table tr.bad td { background: #fdf0f0; }
+.hw-table tr.ok td { background: #f2faf4; }
+.school-panel { margin-bottom: 16px; }

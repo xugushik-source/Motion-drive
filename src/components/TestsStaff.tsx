@@ -32,6 +32,7 @@ export function TestsOverview() {
           Пока никто не прошёл тест (или у вас ещё нет учеников в группах).
         </p>
       )}
+      <SchoolPanel />
       <HomeworkPanel students={students} />
       {students.map((s) => (
         <article className="form-card student-test" key={s.id}>
@@ -96,6 +97,7 @@ function StudentTests({ id, close }: { id: string; close: () => void }) {
           note: null,
           missedQ: data.missedQ,
           bankTotal: data.bankTotal,
+          insights: data.insights,
         }}
         lang="ru"
       />
@@ -142,6 +144,105 @@ function StudentTests({ id, close }: { id: string; close: () => void }) {
   );
 }
 
+/** "10-20, 25, 30" → ["10", …, "20", "25", "30"] */
+function parseNumbers(text: string): string[] {
+  const out = new Set<string>();
+  for (const part of text.split(/[\s,;]+/).filter(Boolean)) {
+    const m = part.match(/^(\d{1,4})(?:-(\d{1,4}))?$/);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    for (
+      let n = Math.min(a, b);
+      n <= Math.max(a, b) && n - Math.min(a, b) < 200;
+      n++
+    )
+      out.add(String(n));
+  }
+  return [...out];
+}
+const mmss = (sec: number) =>
+  `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+
+/** For the owners: the whole school in the tests. */
+function SchoolPanel() {
+  const [d, setD] = useState<Item | null>(null);
+  useEffect(() => {
+    api("exam/school", {})
+      .then(setD)
+      .catch(() => {});
+  }, []);
+  if (!d || !d.attempts) return null;
+  return (
+    <section className="form-card school-panel">
+      <h3>Вся школа: тесты</h3>
+      <div className="stats-grid">
+        <div>
+          <span>{d.students}</span>
+          <p>учеников проходили тесты</p>
+        </div>
+        <div>
+          <span>{d.active7}</span>
+          <p>занимались за 7 дней</p>
+        </div>
+        <div>
+          <span>{d.attempts}</span>
+          <p>попыток всего</p>
+        </div>
+        <div>
+          <span>{d.examPassRate === null ? "—" : d.examPassRate + "%"}</span>
+          <p>пробных экзаменов сдано ({d.exams})</p>
+        </div>
+        <div>
+          <span>
+            {d.homework.done}/{d.homework.given}
+          </span>
+          <p>заданий выполнено</p>
+        </div>
+      </div>
+      <details>
+        <summary>Темы, в которых школа слабее всего</summary>
+        <ul className="topic-bars">
+          {d.topics.slice(0, 8).map((t: Item) => (
+            <li
+              key={t.topic}
+              className={
+                "lv-" + (t.pct < 70 ? "weak" : t.pct >= 85 ? "strong" : "mid")
+              }
+            >
+              <span>
+                {topicName(t.topic, "ru")}
+                <small> · ответов {t.answered}</small>
+              </span>
+              <i style={{ width: Math.max(4, t.pct) + "%" }} />
+              <b>{t.pct}%</b>
+            </li>
+          ))}
+        </ul>
+      </details>
+      <details>
+        <summary>Вопросы, на которых ошибаются чаще всего</summary>
+        <ul className="missed-list">
+          {d.hardest.map((q: Item) => (
+            <li key={q.id}>
+              <b>Билет №{q.id}</b> · {topicName(q.topic, "ru")} · неверно{" "}
+              {q.pct}% ({q.wrong} из {q.n})
+              <br />
+              <span>{q.text}</span>
+              {q.answer && (
+                <>
+                  <br />
+                  <small className="success">Верно: {q.answer}</small>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
 /** Homework: the lecturer picks students, themes and the number of questions; the list shows who has done it. */
 function HomeworkPanel({ students }: { students: Item[] }) {
   const [list, setList] = useState<Item[]>([]);
@@ -150,6 +251,8 @@ function HomeworkPanel({ students }: { students: Item[] }) {
   const [topics, setTopics] = useState<string[]>([]);
   const [count, setCount] = useState(20);
   const [due, setDue] = useState("");
+  const [nums, setNums] = useState("");
+  const [detail, setDetail] = useState<Item | null>(null);
   const [who, setWho] = useState<string[]>([]);
   const [msg, setMsg] = useState("");
   const load = () =>
@@ -168,12 +271,14 @@ function HomeworkPanel({ students }: { students: Item[] }) {
         title,
         topics,
         count,
+        qids: parseNumbers(nums),
         due: due || undefined,
         user_ids: who,
       });
       setOpen(false);
       setTitle("");
       setTopics([]);
+      setNums("");
       setWho([]);
       await load();
     } catch (e) {
@@ -213,6 +318,19 @@ function HomeworkPanel({ students }: { students: Item[] }) {
               value={count}
               onChange={(e) => setCount(Number(e.target.value) || 20)}
             />
+          </label>
+          <label>
+            Или конкретные вопросы (номера из билетов, например 10-20, 45, 60)
+            <input
+              value={nums}
+              onChange={(e) => setNums(e.target.value)}
+              placeholder="Если заполнено, темы и число выше не учитываются"
+            />
+            {nums && (
+              <small className="muted">
+                Вопросов в задании: {parseNumbers(nums).length}
+              </small>
+            )}
           </label>
           <label>
             Срок
@@ -299,9 +417,31 @@ function HomeworkPanel({ students }: { students: Item[] }) {
               <li key={st.id}>
                 {st.name}:{" "}
                 {st.done ? (
-                  <span className="success">
-                    выполнено {st.score}/{st.total}
-                  </span>
+                  <>
+                    <span className="success">
+                      выполнено {st.score}/{st.total}
+                    </span>
+                    <span className="muted">
+                      {" "}
+                      · время {mmss(st.seconds || 0)}
+                      {st.tries > 1 ? ` · попыток ${st.tries}` : ""}
+                    </span>{" "}
+                    <button
+                      className="button small outline-dark"
+                      onClick={async () =>
+                        setDetail({
+                          name: st.name,
+                          title: h.title,
+                          ...(await api("exam/hw-detail", {
+                            id: h.id,
+                            user_id: st.id,
+                          })),
+                        })
+                      }
+                    >
+                      По вопросам
+                    </button>
+                  </>
                 ) : (
                   <span className="muted">ещё не выполнено</span>
                 )}
@@ -310,6 +450,42 @@ function HomeworkPanel({ students }: { students: Item[] }) {
           </ul>
         </article>
       ))}
+      {detail && (
+        <div className="hw-detail">
+          <h4>
+            {detail.name}: «{detail.title}» · {detail.score}/{detail.total} ·
+            время {mmss(detail.seconds || 0)}
+          </h4>
+          <table className="hw-table">
+            <thead>
+              <tr>
+                <th>№</th>
+                <th>Тема</th>
+                <th>Вопрос</th>
+                <th>Итог</th>
+                <th>Время</th>
+              </tr>
+            </thead>
+            <tbody>
+              {detail.questions.map((q: Item) => (
+                <tr key={q.id} className={q.ok ? "ok" : "bad"}>
+                  <td>{q.id}</td>
+                  <td>{topicName(q.topic, "ru")}</td>
+                  <td>{q.text}</td>
+                  <td>{q.ok ? "верно" : "неверно"}</td>
+                  <td>{q.t === null ? "—" : q.t + " с"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button
+            className="button small outline-dark"
+            onClick={() => setDetail(null)}
+          >
+            Закрыть
+          </button>
+        </div>
+      )}
     </section>
   );
 }
