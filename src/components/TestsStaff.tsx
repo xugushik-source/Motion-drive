@@ -505,6 +505,7 @@ export function BankAdmin() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [replace, setReplace] = useState(false);
+  const [rm, setRm] = useState("");
   const load = async () => {
     const i = await api("exam/info", {});
     setInfo(i);
@@ -609,6 +610,41 @@ export function BankAdmin() {
           aria-label="Файл с вопросами"
         />
         {progress && <p>{progress}</p>}
+      </div>
+      <div className="form-card">
+        <h3>Удалить вопросы по номерам</h3>
+        <p className="muted">
+          Номера как в списке (например: 804-811, 813, 816). Остальные вопросы
+          остаются. Ученики перестанут видеть эти вопросы сразу.
+        </p>
+        <textarea
+          rows={4}
+          value={rm}
+          onChange={(e) => setRm(e.target.value)}
+          aria-label="Номера вопросов для удаления"
+        />
+        <p className="muted">К удалению: {parseNumbers(rm).length}</p>
+        <button
+          className="button small"
+          disabled={busy || !parseNumbers(rm).length}
+          onClick={async () => {
+            const ids = parseNumbers(rm);
+            if (!confirm(`Удалить из банка вопросов: ${ids.length}?`)) return;
+            setBusy(true);
+            try {
+              const r = await api("admin/bank-remove", { ids });
+              setMsg(`Удалено вопросов: ${r.removed} из ${r.requested}.`);
+              setRm("");
+              await load();
+            } catch (e) {
+              setMsg("Ошибка: " + String((e as Error).message));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Удалить из банка
+        </button>
       </div>
       {msg && <p role="status">{msg}</p>}
     </section>

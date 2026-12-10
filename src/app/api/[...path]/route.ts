@@ -2484,6 +2484,26 @@ export async function POST(
           .run(user.id, "bank:clear", "{}");
         return json({ ok: true });
       }
+      if (p[1] === "bank-remove") {
+        // Removing chosen questions by their numbers, without reloading the whole bank.
+        if (user.role !== "admin") return fail("forbidden", 403);
+        const v = z
+          .object({ ids: z.array(z.string().regex(/^\d{1,5}$/)).min(1).max(400) })
+          .parse(body);
+        let removed = 0;
+        await transaction(async () => {
+          for (const id of v.ids) {
+            const r = await db
+              .prepare("DELETE FROM records WHERE id=? AND kind='bank'")
+              .run("bank:" + id);
+            removed += Number((r as { changes?: number })?.changes ?? 0);
+          }
+          await db
+            .prepare("INSERT INTO audit(actor,action,after_value) VALUES(?,?,?)")
+            .run(user.id, "bank:remove", JSON.stringify({ ids: v.ids }));
+        });
+        return json({ requested: v.ids.length, removed });
+      }
       if (p[1] === "bank-langs") {
         const v = z
           .object({ langs: z.array(z.enum(["ru", "hy", "ka", "en"])).max(4) })
