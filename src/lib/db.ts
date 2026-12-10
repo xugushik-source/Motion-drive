@@ -346,14 +346,17 @@ async function removeBankQuestions(client: PoolClient) {
   const marker =
     "bankremove:" +
     createHash("sha256").update(ids.join(",")).digest("hex").slice(0, 16);
-  if (
-    (
-      await client.query("SELECT 1 FROM motion_drive.records WHERE id=$1", [
-        marker,
-      ])
-    ).rowCount
-  )
+  const done = await client.query(
+    "SELECT data FROM motion_drive.records WHERE id=$1",
+    [marker],
+  );
+  if (done.rowCount) {
+    console.log(
+      "[bank-remove] already applied",
+      JSON.stringify(done.rows[0].data),
+    );
     return;
+  }
   const r = await client.query(
     "DELETE FROM motion_drive.records WHERE kind='bank' AND id=ANY($1::text[])",
     [ids.map((i) => "bank:" + i)],
@@ -362,6 +365,10 @@ async function removeBankQuestions(client: PoolClient) {
     "INSERT INTO motion_drive.records(id,kind,data) VALUES($1,'adminreset',$2)",
     [marker, JSON.stringify({ requested: ids.length, removed: r.rowCount })],
   );
+  const left = await client.query(
+    "SELECT count(*)::int AS n FROM motion_drive.records WHERE kind='bank'",
+  );
+  console.log("[bank-remove] removed", r.rowCount, "left", left.rows[0].n);
   await client.query(
     "INSERT INTO motion_drive.audit(actor,action,after_value) VALUES('bootstrap','bank:remove',$1)",
     [JSON.stringify({ ids, removed: r.rowCount })],
