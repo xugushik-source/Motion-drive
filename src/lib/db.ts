@@ -337,6 +337,36 @@ async function resetAdmin(client: PoolClient) {
     "INSERT INTO motion_drive.audit(actor,action) VALUES('bootstrap','admin:reset-password')",
   );
 }
+/** One-time removal of exam questions listed in BANK_REMOVE_IDS (numbers separated by commas); runs once per list. */
+async function removeBankQuestions(client: PoolClient) {
+  const raw = process.env.BANK_REMOVE_IDS;
+  if (!raw) return;
+  const ids = [...new Set(raw.split(/[\s,;]+/).filter((x) => /^\d{1,5}$/.test(x)))];
+  if (!ids.length || ids.length > 400) return;
+  const marker =
+    "bankremove:" +
+    createHash("sha256").update(ids.join(",")).digest("hex").slice(0, 16);
+  if (
+    (
+      await client.query("SELECT 1 FROM motion_drive.records WHERE id=$1", [
+        marker,
+      ])
+    ).rowCount
+  )
+    return;
+  const r = await client.query(
+    "DELETE FROM motion_drive.records WHERE kind='bank' AND id=ANY($1::text[])",
+    [ids.map((i) => "bank:" + i)],
+  );
+  await client.query(
+    "INSERT INTO motion_drive.records(id,kind,data) VALUES($1,'adminreset',$2)",
+    [marker, JSON.stringify({ requested: ids.length, removed: r.rowCount })],
+  );
+  await client.query(
+    "INSERT INTO motion_drive.audit(actor,action,after_value) VALUES('bootstrap','bank:remove',$1)",
+    [JSON.stringify({ ids, removed: r.rowCount })],
+  );
+}
 /** Accounts listed in SEED_STAFF; nobody knows their password until an administrator sets one. */
 async function seedStaff(client: PoolClient) {
   const taken = async (username: string, except?: string) =>
@@ -420,6 +450,7 @@ export function ensureSchema() {
       }
       await bootstrapAdmin(client);
       await resetAdmin(client);
+      await removeBankQuestions(client);
       await seedStaff(client);
       await client.query("COMMIT");
     } catch (error) {
