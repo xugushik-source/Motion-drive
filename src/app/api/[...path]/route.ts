@@ -1847,7 +1847,7 @@ export async function POST(
         }
       }
       if (p[1] === "check") {
-        // Instant feedback while practising a theme or the mistakes; never in the exam or a homework.
+        // Instant feedback while practising a theme, the mistakes or a homework; never in the exam.
         const v3 = z
           .object({ id: z.string(), qid: z.union([z.string(), z.number()]) })
           .parse(body);
@@ -1859,7 +1859,7 @@ export async function POST(
         if (
           !a3 ||
           a3.finished ||
-          !["topic", "mistakes"].includes(String(a3.mode))
+          !["topic", "mistakes", "homework"].includes(String(a3.mode))
         )
           return fail("forbidden", 403);
         let parsed3: any = null;

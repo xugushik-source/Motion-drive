@@ -753,7 +753,7 @@ export default function PracticeTests({
           : "";
     const choose = (n: number) => {
       if (n >= tr.o.length) return;
-      const instant = attempt.mode === "topic" || attempt.mode === "mistakes";
+      const instant = attempt.mode !== "exam";
       // in practice the first choice is final and shows right away whether it was right
       if (instant && answers[q.id] !== undefined) return;
       setAnswers((a) => ({ ...a, [q.id]: n }));
