@@ -1846,6 +1846,34 @@ export async function POST(
           });
         }
       }
+      if (p[1] === "check") {
+        // Instant feedback while practising a theme or the mistakes; never in the exam or a homework.
+        const v3 = z
+          .object({ id: z.string(), qid: z.union([z.string(), z.number()]) })
+          .parse(body);
+        const a3 = await one(
+          "SELECT * FROM attempts WHERE id=? AND user_id=?",
+          v3.id,
+          user.id,
+        );
+        if (
+          !a3 ||
+          a3.finished ||
+          !["topic", "mistakes"].includes(String(a3.mode))
+        )
+          return fail("forbidden", 403);
+        let parsed3: any = null;
+        try {
+          parsed3 = JSON.parse(String(a3.questions));
+        } catch {
+          return fail("notFound", 404);
+        }
+        const q3 = (parsed3?.questions as Row[] | undefined)?.find(
+          (q) => String(q.id) === String(v3.qid),
+        );
+        if (!q3) return fail("notFound", 404);
+        return json({ correct: Number(q3.correct) });
+      }
       if (p[1] === "submit") {
         const v2 = z
           .object({

@@ -488,6 +488,7 @@ export default function PracticeTests({
   const [lang, setLang] = useState(locale);
   const [attempt, setAttempt] = useState<Item | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [reveal, setReveal] = useState<Record<string, number>>({});
   const [result, setResult] = useState<Item | null>(null);
   const [topic, setTopic] = useState("");
   const [seconds, setSeconds] = useState(0);
@@ -535,6 +536,7 @@ export default function PracticeTests({
         homework,
       });
       setAnswers({});
+      setReveal({});
       times.current = {};
       watch.current = null;
       setResult(null);
@@ -706,15 +708,24 @@ export default function PracticeTests({
                 />
               ))}
               <h3>{tr.q}</h3>
-              {!ok && (
-                <p className="error">
-                  {T.yourAnswer}:{" "}
-                  {q.selected >= 0 ? tr.o[q.selected] : T.noAnswer}
-                </p>
-              )}
-              <p>
-                {T.rightAnswer}: {tr.o[q.correct]}
-              </p>
+              <ol className="review-opts">
+                {tr.o.map((o: string, n: number) => (
+                  <li
+                    key={n}
+                    className={
+                      n === q.correct
+                        ? "right"
+                        : n === q.selected
+                          ? "bad"
+                          : ""
+                    }
+                  >
+                    <span className="q-num">{n + 1}</span>
+                    <span className="q-text">{o}</span>
+                  </li>
+                ))}
+              </ol>
+              {q.selected < 0 && <p className="error">{T.noAnswer}</p>}
             </article>
           );
         })}
@@ -730,8 +741,26 @@ export default function PracticeTests({
     const tr = text(q);
     const total = qs.length;
     const left = qs.filter((x) => answers[x.id] === undefined).length;
+    const optClass = (id: string, n: number) =>
+      reveal[id] !== undefined
+        ? n === reveal[id]
+          ? "right"
+          : answers[id] === n
+            ? "bad"
+            : ""
+        : answers[id] === n
+          ? "chosen"
+          : "";
     const choose = (n: number) => {
-      if (n < tr.o.length) setAnswers((a) => ({ ...a, [q.id]: n }));
+      if (n >= tr.o.length) return;
+      const instant = attempt.mode === "topic" || attempt.mode === "mistakes";
+      // in practice the first choice is final and shows right away whether it was right
+      if (instant && answers[q.id] !== undefined) return;
+      setAnswers((a) => ({ ...a, [q.id]: n }));
+      if (instant)
+        api("exam/check", { id: attempt.id, qid: q.id })
+          .then((r) => setReveal((x) => ({ ...x, [q.id]: r.correct })))
+          .catch(() => {});
     };
     const go = (d: number) => {
       setPanel(false);
@@ -775,7 +804,7 @@ export default function PracticeTests({
             <div className="q-box">{tr.q}</div>
             <ol className="q-opts">
               {tr.o.map((o: string, n: number) => (
-                <li key={n} className={answers[q.id] === n ? "chosen" : ""}>
+                <li key={n} className={optClass(q.id, n)}>
                   <span className="q-num">{n + 1}</span>
                   <span className="q-text">{o}</span>
                 </li>
@@ -848,7 +877,7 @@ export default function PracticeTests({
             <button
               type="button"
               key={n}
-              className={answers[q.id] === n ? "chosen" : ""}
+              className={optClass(q.id, n)}
               disabled={n >= tr.o.length}
               onClick={() => choose(n)}
             >
